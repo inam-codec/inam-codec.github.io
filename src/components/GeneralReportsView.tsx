@@ -41,10 +41,9 @@ const billTotal = (b: BillRecord): number => {
   return t > 0 ? t : N(b.tot);
 };
 
-const billTax = (b: BillRecord): number =>
-  R((b.items || []).reduce((a, i) => a + N(i.ta), 0));
-
-const lineNetAmount = (i: LineItem): number => {
+const lineAmount = (i: LineItem): number => {
+  const t = N(i.total);
+  if (t > 0) return t;
   const sub = N(i.sub);
   const grossLine = sub > 0 ? sub : N(i.base) * N(i.q);
   return Math.max(0, grossLine - N(i.da));
@@ -61,7 +60,7 @@ function unitFactor(i: LineItem, targetUnit: string, p?: ProductItem): number {
 }
 
 /**
- * Computes total inventory value (excl. GST) using weighted-average purchase cost
+ * Computes total inventory value using weighted-average purchase cost from bill totals
  * (or the explicit cost price saved in Stock Summary when provided).
  * - mode === 'opening': stock strictly before `boundaryDate` (if empty, only initial oq * cost).
  * - mode === 'closing': stock on or before `boundaryDate` (if empty, all transactions).
@@ -133,7 +132,7 @@ function computeStockValue(
       const qtyInU = N(i.q) * f;
       boughtQty += qtyInU;
       if (qtyInU > 0) {
-        boughtCostSum += lineNetAmount(i);
+        boughtCostSum += lineAmount(i);
         costQtySum += qtyInU;
       }
     }
@@ -162,7 +161,7 @@ function computeStockValue(
           if (!f) continue;
           const qtyInU = N(i.q) * f;
           if (qtyInU <= 0) continue;
-          allCostSum += lineNetAmount(i);
+          allCostSum += lineAmount(i);
           allQtySum += qtyInU;
         }
       }
@@ -255,29 +254,20 @@ export function GeneralReportsView({
 
     const sale = sum(S, billTotal);
     const pur = sum(P, billTotal);
-    const out = sum(S, billTax);
-    const inn = sum(P, billTax);
-
-    const netSales = R(sale - out);
-    const netPurchases = R(pur - inn);
-    const cogs = R(netPurchases + openingStock - closingStock);
+    const cogs = R(pur + openingStock - closingStock);
     const directExp = g('de');
     const indirectExp = g('ie');
     const otherIncome = g('oi');
 
-    const gross = R(netSales - cogs - directExp);
+    const gross = R(sale - cogs - directExp);
     const net = R(gross - indirectExp + otherIncome);
-    const marginPct = netSales > 0 ? R((net / netSales) * 100) : 0;
+    const marginPct = sale > 0 ? R((net / sale) * 100) : 0;
 
     const rows: Array<{ label: string; amount?: number; sign?: number; bold?: boolean }> = [
-      { label: 'Sales & Revenue' },
-      { label: 'Sale (+)', amount: sale, sign: 1 },
-      { label: 'GST payable (-)', amount: out, sign: -1 },
-      { label: 'Net sales (excl. GST)', amount: netSales, sign: 1, bold: true },
+      { label: 'Sales' },
+      { label: 'Sale (+)', amount: sale, sign: 1, bold: true },
       { label: 'Purchases & Stock' },
       { label: 'Purchase (-)', amount: pur, sign: -1 },
-      { label: 'GST receivable (+)', amount: inn, sign: 1 },
-      { label: 'Net purchase (excl. GST)', amount: netPurchases, sign: -1 },
       {
         label: `Opening stock (-) ${hasManualOs ? '(manual)' : '(auto)'}`,
         amount: openingStock,
@@ -313,7 +303,7 @@ export function GeneralReportsView({
       rows,
       gross,
       net,
-      netSales,
+      sale,
       cogs,
       marginPct,
       autoOs,
@@ -496,8 +486,8 @@ export function GeneralReportsView({
 
           <div className="grid grid-cols-3 gap-2 mb-3">
             <div className="glass-card rounded-[18px] p-3">
-              <div className="text-[11px] text-[var(--mut)]">Net sales</div>
-              <div className="font-bold text-xs mt-0.5 break-words">{M(data.netSales)}</div>
+              <div className="text-[11px] text-[var(--mut)]">Total sales</div>
+              <div className="font-bold text-xs mt-0.5 break-words">{M(data.sale)}</div>
             </div>
             <div className="glass-card rounded-[18px] p-3">
               <div className="text-[11px] text-[var(--mut)]">Cost of goods</div>
