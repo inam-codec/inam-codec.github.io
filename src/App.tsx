@@ -1409,6 +1409,7 @@ function BillingApp() {
         <GeneralReportsView
           mode={genMode}
           profile={data.profile}
+          products={data.items}
           sales={data.sales}
           purchases={data.purchases}
           pnl={data.pnl}

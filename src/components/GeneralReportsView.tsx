@@ -4,7 +4,9 @@ import {
   EMPTY_PNL,
   type BillRecord,
   type BusinessProfile,
+  type LineItem,
   type PnlAmounts,
+  type ProductItem,
 } from '../types/billing';
 import {
   buildCsvBlob,
@@ -26,9 +28,157 @@ const PNL_FIELDS: Array<{ key: keyof PnlAmounts; label: string }> = [
   { key: 'oi', label: 'Other income' },
 ];
 
+const billDate = (b: BillRecord): string => (b.date || '').slice(0, 10);
+
+const billTotal = (b: BillRecord): number => {
+  const items = b.items || [];
+  if (items.length > 0) {
+    const t = N(b.total);
+    if (t > 0) return t;
+    return R(items.reduce((a, i) => a + N(i.total), 0));
+  }
+  const t = N(b.total);
+  return t > 0 ? t : N(b.tot);
+};
+
+const billTax = (b: BillRecord): number =>
+  R((b.items || []).reduce((a, i) => a + N(i.ta), 0));
+
+const lineNetAmount = (i: LineItem): number => {
+  const sub = N(i.sub);
+  const grossLine = sub > 0 ? sub : N(i.base) * N(i.q);
+  return Math.max(0, grossLine - N(i.da));
+};
+
+function unitFactor(i: LineItem, targetUnit: string, p?: ProductItem): number {
+  if (i.u === targetUnit) return 1;
+  const per = N(i.per || p?.per);
+  const mu = i.mu || p?.mu;
+  const iu = i.iu || p?.iu;
+  if (per > 0 && i.u === iu && targetUnit === mu) return 1 / per;
+  if (per > 0 && i.u === mu && targetUnit === iu) return per;
+  return 0;
+}
+
+/**
+ * Computes total inventory value (excl. GST) using weighted-average purchase cost
+ * (or the explicit cost price saved in Stock Summary when provided).
+ * - mode === 'opening': stock strictly before `boundaryDate` (if empty, only initial oq * cost).
+ * - mode === 'closing': stock on or before `boundaryDate` (if empty, all transactions).
+ */
+function computeStockValue(
+  products: ProductItem[],
+  sales: BillRecord[],
+  purchases: BillRecord[],
+  mode: 'opening' | 'closing',
+  boundaryDate: string,
+): number {
+  const includeBill = (b: BillRecord) => {
+    const d = billDate(b);
+    if (mode === 'opening') {
+      return Boolean(boundaryDate) && d < boundaryDate;
+    }
+    return !boundaryDate || d <= boundaryDate;
+  };
+
+  const pMap = new Map<string, ProductItem>();
+  for (const p of products) {
+    const key = p.name.trim().toLowerCase();
+    if (key) pMap.set(key, p);
+  }
+
+  const filteredPurchases = purchases.filter(includeBill);
+  const filteredSales = sales.filter(includeBill);
+
+  const allNames = new Set<string>(pMap.keys());
+  for (const b of filteredPurchases) {
+    for (const i of b.items || []) {
+      const key = i.name.trim().toLowerCase();
+      if (key) allNames.add(key);
+    }
+  }
+  for (const b of filteredSales) {
+    for (const i of b.items || []) {
+      const key = i.name.trim().toLowerCase();
+      if (key) allNames.add(key);
+    }
+  }
+
+  let totalValue = 0;
+
+  for (const nameKey of allNames) {
+    const p = pMap.get(nameKey);
+    const inn: LineItem[] = [];
+    const out: LineItem[] = [];
+    for (const b of filteredPurchases) {
+      for (const i of b.items || []) {
+        if (i.name.trim().toLowerCase() === nameKey) inn.push(i);
+      }
+    }
+    for (const b of filteredSales) {
+      for (const i of b.items || []) {
+        if (i.name.trim().toLowerCase() === nameKey) out.push(i);
+      }
+    }
+
+    const lastPur = inn[inn.length - 1];
+    const u = p?.su || (p?.per ? p.mu : lastPur?.u || p?.u) || out[0]?.u || 'Pcs';
+
+    let boughtQty = 0;
+    let boughtCostSum = 0;
+    let costQtySum = 0;
+    for (const i of inn) {
+      const f = unitFactor(i, u, p);
+      if (!f) continue;
+      const qtyInU = N(i.q) * f;
+      boughtQty += qtyInU;
+      if (qtyInU > 0) {
+        boughtCostSum += lineNetAmount(i);
+        costQtySum += qtyInU;
+      }
+    }
+
+    let soldQty = 0;
+    for (const i of out) {
+      const f = unitFactor(i, u, p);
+      if (!f) continue;
+      soldQty += N(i.q) * f;
+    }
+
+    const qty = N(p?.oq) + boughtQty - soldQty;
+    if (qty <= 0) continue;
+
+    const hasManualCost = p !== undefined && p.cp !== undefined && String(p.cp).trim() !== '';
+    let unitCost = hasManualCost ? N(p.cp) : costQtySum > 0 ? boughtCostSum / costQtySum : 0;
+
+    // For opening qty that predates recorded purchases, value it using overall avg purchase cost.
+    if (!hasManualCost && unitCost === 0 && mode === 'opening') {
+      let allCostSum = 0;
+      let allQtySum = 0;
+      for (const b of purchases) {
+        for (const i of b.items || []) {
+          if (i.name.trim().toLowerCase() !== nameKey) continue;
+          const f = unitFactor(i, u, p);
+          if (!f) continue;
+          const qtyInU = N(i.q) * f;
+          if (qtyInU <= 0) continue;
+          allCostSum += lineNetAmount(i);
+          allQtySum += qtyInU;
+        }
+      }
+      if (allQtySum > 0) unitCost = allCostSum / allQtySum;
+    }
+
+    totalValue += qty * unitCost;
+  }
+
+  return R(totalValue);
+}
+
 interface GeneralReportsViewProps {
   mode: 'pl' | 'pr';
   profile: BusinessProfile;
+  products: ProductItem[];
   sales: BillRecord[];
   purchases: BillRecord[];
   pnl: Record<string, PnlAmounts>;
@@ -41,6 +191,7 @@ interface GeneralReportsViewProps {
 export function GeneralReportsView({
   mode,
   profile,
+  products,
   sales,
   purchases,
   pnl,
@@ -71,12 +222,14 @@ export function GeneralReportsView({
   };
 
   const data = useMemo(() => {
-    const within = (x: BillRecord) => (!from || x.date >= from) && (!to || x.date <= to);
+    const within = (x: BillRecord) => {
+      const d = billDate(x);
+      return (!from || d >= from) && (!to || d <= to);
+    };
     const sum = (l: BillRecord[], fn: (x: BillRecord) => number) =>
       R(l.reduce((a, x) => a + fn(x), 0));
     const S = sales.filter(within);
-    const P = purchases.filter(within).sort((a, b) => b.date.localeCompare(a.date));
-    const tax = (x: BillRecord) => x.items.reduce((a, i) => a + i.ta, 0);
+    const P = purchases.filter(within).sort((a, b) => billDate(b).localeCompare(billDate(a)));
     const periodLabel = `${from ? nice(from) : 'start'} to ${to ? nice(to) : 'today'}`;
 
     if (mode === 'pr') {
@@ -84,45 +237,91 @@ export function GeneralReportsView({
         mode: 'pr' as const,
         periodLabel,
         P,
-        total: sum(P, (x) => x.total),
-        due: sum(P, (x) => x.due),
+        total: sum(P, billTotal),
+        due: sum(P, (x) => N(x.due)),
       };
     }
 
     const v = pnl[periodKey] || EMPTY_PNL;
     const g = (k: keyof PnlAmounts) => N(v[k]);
-    const sale = sum(S, (x) => x.total);
-    const pur = sum(P, (x) => x.total);
-    const out = sum(S, tax);
-    const inn = sum(P, tax);
-    const gross = R(sale - pur - g('os') + g('cs') - g('de') - out + inn);
-    const net = R(gross - g('ie') + g('oi'));
-    const rows: Array<{ label: string; amount?: number; sign?: number }> = [
+    const hasManualOs = (v.os || '').trim() !== '';
+    const hasManualCs = (v.cs || '').trim() !== '';
+
+    const autoOs = computeStockValue(products, sales, purchases, 'opening', from);
+    const autoCs = computeStockValue(products, sales, purchases, 'closing', to);
+
+    const openingStock = hasManualOs ? g('os') : autoOs;
+    const closingStock = hasManualCs ? g('cs') : autoCs;
+
+    const sale = sum(S, billTotal);
+    const pur = sum(P, billTotal);
+    const out = sum(S, billTax);
+    const inn = sum(P, billTax);
+
+    const netSales = R(sale - out);
+    const netPurchases = R(pur - inn);
+    const cogs = R(netPurchases + openingStock - closingStock);
+    const directExp = g('de');
+    const indirectExp = g('ie');
+    const otherIncome = g('oi');
+
+    const gross = R(netSales - cogs - directExp);
+    const net = R(gross - indirectExp + otherIncome);
+    const marginPct = netSales > 0 ? R((net / netSales) * 100) : 0;
+
+    const rows: Array<{ label: string; amount?: number; sign?: number; bold?: boolean }> = [
+      { label: 'Sales & Revenue' },
       { label: 'Sale (+)', amount: sale, sign: 1 },
-      { label: 'Sale FA (+)', amount: 0, sign: 1 },
-      { label: 'Credit note / Sale return (-)', amount: 0, sign: -1 },
-      { label: 'Purchase (-)', amount: pur, sign: -1 },
-      { label: 'Purchase FA (-)', amount: 0, sign: -1 },
-      { label: 'Debit note / Purchase return (+)', amount: 0, sign: 1 },
-      { label: 'Payment-out discount (+)', amount: 0, sign: 1 },
-      { label: 'Stocks' },
-      { label: 'Opening stock (-)', amount: g('os'), sign: -1 },
-      { label: 'Closing stock (+)', amount: g('cs'), sign: 1 },
-      { label: 'Opening FA stock (-)', amount: 0, sign: -1 },
-      { label: 'Closing FA stock (+)', amount: 0, sign: 1 },
-      { label: 'Direct expenses (-)' },
-      { label: 'Other direct expense', amount: g('de'), sign: -1 },
-      { label: 'Payment-in discount', amount: 0, sign: -1 },
-      { label: 'Tax' },
       { label: 'GST payable (-)', amount: out, sign: -1 },
+      { label: 'Net sales (excl. GST)', amount: netSales, sign: 1, bold: true },
+      { label: 'Purchases & Stock' },
+      { label: 'Purchase (-)', amount: pur, sign: -1 },
       { label: 'GST receivable (+)', amount: inn, sign: 1 },
-      { label: 'Gross profit', amount: gross, sign: gross < 0 ? -1 : 1 },
-      { label: 'Indirect expenses (-)', amount: g('ie'), sign: -1 },
-      { label: 'Other income (+)', amount: g('oi'), sign: 1 },
-      { label: 'Net profit', amount: net, sign: net < 0 ? -1 : 1 },
+      { label: 'Net purchase (excl. GST)', amount: netPurchases, sign: -1 },
+      {
+        label: `Opening stock (-) ${hasManualOs ? '(manual)' : '(auto)'}`,
+        amount: openingStock,
+        sign: -1,
+      },
+      {
+        label: `Closing stock (+) ${hasManualCs ? '(manual)' : '(auto)'}`,
+        amount: closingStock,
+        sign: 1,
+      },
+      { label: 'Cost of goods sold (-)', amount: cogs, sign: -1, bold: true },
+      { label: 'Expenses & Other Income' },
+      { label: 'Other direct expense (-)', amount: directExp, sign: -1 },
+      {
+        label: gross < 0 ? 'Gross loss' : 'Gross profit',
+        amount: gross,
+        sign: gross < 0 ? -1 : 1,
+        bold: true,
+      },
+      { label: 'Indirect expenses (-)', amount: indirectExp, sign: -1 },
+      { label: 'Other income (+)', amount: otherIncome, sign: 1 },
+      {
+        label: net < 0 ? 'Net loss' : 'Net profit',
+        amount: net,
+        sign: net < 0 ? -1 : 1,
+        bold: true,
+      },
     ];
-    return { mode: 'pl' as const, periodLabel, rows, gross, net };
-  }, [mode, sales, purchases, from, to, pnl, periodKey]);
+
+    return {
+      mode: 'pl' as const,
+      periodLabel,
+      rows,
+      gross,
+      net,
+      netSales,
+      cogs,
+      marginPct,
+      autoOs,
+      autoCs,
+      hasManualOs,
+      hasManualCs,
+    };
+  }, [mode, products, sales, purchases, from, to, pnl, periodKey]);
 
   const title = mode === 'pl' ? 'Profit and loss' : 'Purchase report';
   const baseName = mode === 'pl' ? 'profit-and-loss' : 'purchase-report';
@@ -137,7 +336,7 @@ export function GeneralReportsView({
         ? data.rows.map((r) => (r.amount === undefined ? r.label : `${r.label}:   ${M(r.amount)}`))
         : [
             ...data.P.map(
-              (b) => `${nice(b.date)}  ${b.cust}  ${b.no}  ${M(b.total)}  Balance ${M(b.due)}`,
+              (b) => `${nice(b.date)}  ${b.cust}  ${b.no}  ${M(billTotal(b))}  Balance ${M(b.due)}`,
             ),
             '',
             `Total: ${M(data.total)}   Balance due: ${M(data.due)}`,
@@ -155,7 +354,7 @@ export function GeneralReportsView({
           ]
         : [
             ['Date', 'Bill no', 'Party', 'GSTIN', 'Total', 'Balance'],
-            ...data.P.map((b) => [b.date, b.no, b.cust, b.gstin || '', b.total, b.due]),
+            ...data.P.map((b) => [b.date, b.no, b.cust, b.gstin || '', billTotal(b), b.due]),
           ];
     downloadBlob(`${baseName}.csv`, buildCsvBlob(rows));
     onToast('Report saved');
@@ -270,9 +469,11 @@ export function GeneralReportsView({
 
       {data.mode === 'pl' ? (
         <>
-          <div className="grid grid-cols-2 gap-2.5 mb-3">
+          <div className="grid grid-cols-2 gap-2.5 mb-2.5">
             <div className="glass-card rounded-[22px] p-4">
-              <div className="text-xs text-[var(--mut)]">Gross profit</div>
+              <div className="text-xs text-[var(--mut)]">
+                {data.gross < 0 ? 'Gross loss' : 'Gross profit'}
+              </div>
               <div
                 className="font-bold text-lg"
                 style={{ color: data.gross < 0 ? 'var(--err)' : 'var(--acc)' }}
@@ -281,7 +482,9 @@ export function GeneralReportsView({
               </div>
             </div>
             <div className="glass-card rounded-[22px] p-4">
-              <div className="text-xs text-[var(--mut)]">Net profit</div>
+              <div className="text-xs text-[var(--mut)]">
+                {data.net < 0 ? 'Net loss' : 'Net profit'}
+              </div>
               <div
                 className="font-bold text-lg"
                 style={{ color: data.net < 0 ? 'var(--err)' : 'var(--acc)' }}
@@ -291,18 +494,60 @@ export function GeneralReportsView({
             </div>
           </div>
 
+          <div className="grid grid-cols-3 gap-2 mb-3">
+            <div className="glass-card rounded-[18px] p-3">
+              <div className="text-[11px] text-[var(--mut)]">Net sales</div>
+              <div className="font-bold text-xs mt-0.5 break-words">{M(data.netSales)}</div>
+            </div>
+            <div className="glass-card rounded-[18px] p-3">
+              <div className="text-[11px] text-[var(--mut)]">Cost of goods</div>
+              <div className="font-bold text-xs mt-0.5 break-words">{M(data.cogs)}</div>
+            </div>
+            <div className="glass-card rounded-[18px] p-3">
+              <div className="text-[11px] text-[var(--mut)]">Net margin</div>
+              <div
+                className="font-bold text-xs mt-0.5"
+                style={{
+                  color:
+                    data.marginPct < 0
+                      ? 'var(--err)'
+                      : data.marginPct > 0
+                        ? 'var(--acc)'
+                        : 'var(--mut)',
+                }}
+              >
+                {data.marginPct.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+
           <div className="glass-card rounded-[22px] p-4 space-y-2 mb-3">
             {data.rows.map((r, i) =>
               r.amount === undefined ? (
-                <div key={i} className="font-bold text-sm pt-3">
+                <div
+                  key={i}
+                  className={`font-bold text-xs uppercase tracking-wide text-[var(--mut)] ${
+                    i === 0 ? '' : 'pt-3 border-t border-[var(--line)]'
+                  }`}
+                >
                   {r.label}
                 </div>
               ) : (
-                <div key={i} className="flex justify-between text-sm gap-2">
+                <div
+                  key={i}
+                  className={`flex justify-between text-sm gap-2 ${r.bold ? 'font-bold pt-1' : ''}`}
+                >
                   <span>{r.label}</span>
                   <span
                     className="font-semibold shrink-0"
-                    style={{ color: (r.sign ?? 1) < 0 ? 'var(--err)' : 'var(--acc)' }}
+                    style={{
+                      color:
+                        r.amount === 0
+                          ? 'var(--mut)'
+                          : (r.sign ?? 1) < 0
+                            ? 'var(--err)'
+                            : 'var(--acc)',
+                    }}
                   >
                     {M(r.amount)}
                   </span>
@@ -315,20 +560,34 @@ export function GeneralReportsView({
             <summary className="font-bold text-sm cursor-pointer">
               Enter stock and expenses for this period
             </summary>
+            <p className="text-xs text-[var(--mut)] mt-2">
+              Opening and closing stock are calculated automatically from your items, purchases,
+              and sales. Leave them blank to keep using automatic values, or type a number to
+              override for this period.
+            </p>
             <div className="space-y-2.5 mt-3">
-              {PNL_FIELDS.map((f) => (
-                <label key={f.key} className="block">
-                  <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
-                    {f.label}
-                  </span>
-                  <input
-                    inputMode="decimal"
-                    value={draft[f.key]}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className="field-input"
-                  />
-                </label>
-              ))}
+              {PNL_FIELDS.map((f) => {
+                const placeholder =
+                  f.key === 'os'
+                    ? `Auto: ${M(data.autoOs)}`
+                    : f.key === 'cs'
+                      ? `Auto: ${M(data.autoCs)}`
+                      : '0';
+                return (
+                  <label key={f.key} className="block">
+                    <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
+                      {f.label}
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      placeholder={placeholder}
+                      value={draft[f.key]}
+                      onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                      className="field-input"
+                    />
+                  </label>
+                );
+              })}
               <button
                 type="button"
                 disabled={saving}
