@@ -7,8 +7,9 @@ import {
   MoreVertical,
   RefreshCw,
   Share2,
+  Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   GST_REPORT_NAMES,
   type BillRecord,
@@ -39,6 +40,7 @@ interface HomeViewProps {
   onOpenStatement: (customerName?: string) => void;
   onAddParty: () => void;
   onEditParty: (c: Customer) => void;
+  onDeleteParties: (ids: string[]) => Promise<void>;
   onOpenPurchases: () => void;
   onOpenGenReport: (mode: 'pr' | 'pl') => void;
   onOpenGstReport: (name: GstReportName) => void;
@@ -69,6 +71,7 @@ export function HomeView(props: HomeViewProps) {
     onOpenStatement,
     onAddParty,
     onEditParty,
+    onDeleteParties,
     onOpenPurchases,
     onOpenGenReport,
     onOpenGstReport,
@@ -82,6 +85,27 @@ export function HomeView(props: HomeViewProps) {
   const [partyQuery, setPartyQuery] = useState('');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openSubMenu, setOpenSubMenu] = useState<string | null>(null);
+  const [partySelectMode, setPartySelectMode] = useState(false);
+  const [selectedPartyIds, setSelectedPartyIds] = useState<string[]>([]);
+  const [confirmDeletePartyId, setConfirmDeletePartyId] = useState<string | null>(null);
+  const [confirmBulkDeleteParties, setConfirmBulkDeleteParties] = useState(false);
+  const [deletingParties, setDeletingParties] = useState(false);
+
+  useEffect(() => {
+    if (homeTab !== 'parties') {
+      setPartySelectMode(false);
+      setSelectedPartyIds([]);
+      setConfirmDeletePartyId(null);
+      setConfirmBulkDeleteParties(false);
+    }
+  }, [homeTab]);
+
+  const togglePartySelection = (id: string) => {
+    setConfirmBulkDeleteParties(false);
+    setSelectedPartyIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   const greeting = useMemo(() => {
     const h = new Date().getHours();
@@ -322,45 +346,150 @@ export function HomeView(props: HomeViewProps) {
           >
             Party statement
           </button>
-          <input
-            type="search"
-            value={partyQuery}
-            onChange={(e) => setPartyQuery(e.target.value)}
-            placeholder="Search any party"
-            aria-label="Search parties"
-            className="field-input mb-3"
-          />
+          <div className="flex items-center gap-2 mb-3">
+            <input
+              type="search"
+              value={partyQuery}
+              onChange={(e) => setPartyQuery(e.target.value)}
+              placeholder="Search any party"
+              aria-label="Search parties"
+              className="field-input flex-1"
+            />
+            {filteredParties.length > 0 && !partySelectMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPartySelectMode(true);
+                  setSelectedPartyIds([]);
+                  setConfirmDeletePartyId(null);
+                  setConfirmBulkDeleteParties(false);
+                }}
+                className="px-3.5 py-2.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer shrink-0"
+              >
+                Select
+              </button>
+            )}
+          </div>
+
+          {partySelectMode && (
+            <div className="glass-card rounded-[18px] px-3.5 py-2.5 mb-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmBulkDeleteParties(false);
+                  const allVisibleIds = filteredParties.map((c) => c.id);
+                  const allSelected =
+                    allVisibleIds.length > 0 &&
+                    allVisibleIds.every((id) => selectedPartyIds.includes(id));
+                  setSelectedPartyIds(allSelected ? [] : allVisibleIds);
+                }}
+                className="text-xs font-semibold text-[var(--acc)] cursor-pointer"
+              >
+                {filteredParties.length > 0 &&
+                filteredParties.every((c) => selectedPartyIds.includes(c.id))
+                  ? 'Deselect all'
+                  : 'Select all'}
+              </button>
+              <span className="text-xs font-semibold text-[var(--mut)]">
+                {selectedPartyIds.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPartySelectMode(false);
+                  setSelectedPartyIds([]);
+                  setConfirmBulkDeleteParties(false);
+                }}
+                className="text-xs font-semibold text-[var(--mut)] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-col gap-2.5">
             {filteredParties.map((c) => {
               const l = sales
                 .filter((s) => s.cust.toLowerCase() === c.name.toLowerCase())
                 .sort((a, b) => a.date.localeCompare(b.date));
               const bal = balanceOf(c.name);
+              const isSelected = selectedPartyIds.includes(c.id);
+              const armed = confirmDeletePartyId === c.id;
               return (
                 <div
                   key={c.id}
-                  onClick={() => onOpenStatement(c.name)}
-                  className="glass-card rounded-[22px] p-4 flex justify-between items-center gap-3 cursor-pointer"
+                  onClick={() => {
+                    if (partySelectMode) {
+                      togglePartySelection(c.id);
+                    } else {
+                      onOpenStatement(c.name);
+                    }
+                  }}
+                  className={`glass-card rounded-[22px] p-4 flex justify-between items-center gap-3 cursor-pointer transition ${
+                    isSelected ? 'ring-2 ring-[var(--err)]' : ''
+                  }`}
                 >
-                  <div className="min-w-0">
-                    <div className="font-bold text-base truncate">{c.name}</div>
-                    <div className="text-xs text-[var(--mut)]">
-                      {l.length ? nice(l[l.length - 1].date) : c.phone || 'No sales yet'}
+                  <div className="flex items-center gap-3 min-w-0">
+                    {partySelectMode && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => togglePartySelection(c.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Select ${c.name}`}
+                        className="w-4 h-4 accent-[var(--err)] shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-bold text-base truncate">{c.name}</div>
+                      <div className="text-xs text-[var(--mut)]">
+                        {l.length ? nice(l[l.length - 1].date) : c.phone || 'No sales yet'}
+                      </div>
                     </div>
                   </div>
-                  <div className="text-right flex flex-col items-end gap-1 shrink-0">
+                  <div className="text-right flex flex-col items-end gap-1.5 shrink-0">
                     <div className="font-bold text-base">{M(bal)}</div>
                     {bal > 0 && <div className="text-[11px] text-[var(--mut)]">You&apos;ll get</div>}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEditParty(c);
-                      }}
-                      className="text-xs font-semibold px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
-                    >
-                      Edit
-                    </button>
+                    {!partySelectMode && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeletePartyId(null);
+                            onEditParty(c);
+                          }}
+                          className="text-xs font-semibold px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingParties}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            if (!armed) {
+                              setConfirmDeletePartyId(c.id);
+                              return;
+                            }
+                            setDeletingParties(true);
+                            try {
+                              setConfirmDeletePartyId(null);
+                              await onDeleteParties([c.id]);
+                            } finally {
+                              setDeletingParties(false);
+                            }
+                          }}
+                          className={`text-xs font-semibold px-3 py-1 rounded-full border cursor-pointer disabled:opacity-60 ${
+                            armed
+                              ? 'border-[var(--err)] text-[var(--err)] bg-[var(--card)]'
+                              : 'border-[var(--line)] text-[var(--err)] bg-[var(--card)]'
+                          }`}
+                        >
+                          {armed ? 'Confirm' : 'Delete'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -486,13 +615,40 @@ export function HomeView(props: HomeViewProps) {
               + New sale
             </button>
           )}
-          {homeTab === 'parties' && (
+          {homeTab === 'parties' && !partySelectMode && (
             <button
               type="button"
               onClick={onAddParty}
               className="pointer-events-auto px-6 py-3 rounded-full bg-[var(--acc)] text-[var(--on)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer"
             >
               + Add new party
+            </button>
+          )}
+          {homeTab === 'parties' && partySelectMode && selectedPartyIds.length > 0 && (
+            <button
+              type="button"
+              disabled={deletingParties}
+              onClick={async () => {
+                if (!confirmBulkDeleteParties) {
+                  setConfirmBulkDeleteParties(true);
+                  return;
+                }
+                setDeletingParties(true);
+                try {
+                  await onDeleteParties(selectedPartyIds);
+                  setSelectedPartyIds([]);
+                  setPartySelectMode(false);
+                  setConfirmBulkDeleteParties(false);
+                } finally {
+                  setDeletingParties(false);
+                }
+              }}
+              className="pointer-events-auto px-6 py-3 rounded-full bg-[var(--err)] text-white font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <Trash2 className="w-4 h-4" />
+              {confirmBulkDeleteParties
+                ? `Tap again to delete (${selectedPartyIds.length})`
+                : `Delete selected (${selectedPartyIds.length})`}
             </button>
           )}
           <nav className="dock-pill pointer-events-auto flex gap-1 p-1.5 rounded-full w-[240px]">

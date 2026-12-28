@@ -16,6 +16,7 @@ interface CustomerEditorProps {
   allCustomers: Customer[];
   hideSaveNew?: boolean;
   onSave: (c: Customer, addMore: boolean) => Promise<void>;
+  onDelete?: () => Promise<void>;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
@@ -27,6 +28,7 @@ export function CustomerEditorView({
   allCustomers,
   hideSaveNew,
   onSave,
+  onDelete,
   onBack,
   onToast,
 }: CustomerEditorProps) {
@@ -37,6 +39,7 @@ export function CustomerEditorView({
   const [ship, setShip] = useState(existing?.ship || '');
   const [email, setEmail] = useState(existing?.email || '');
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const canPickContact =
     typeof navigator !== 'undefined' && 'contacts' in navigator && 'select' in (navigator.contacts as object);
@@ -72,7 +75,11 @@ export function CustomerEditorView({
       onToast('Check the email, or leave it blank.');
       return;
     }
-    if (!existing && allCustomers.some((c) => c.name.toLowerCase() === trimmedName.toLowerCase())) {
+    if (
+      allCustomers.some(
+        (c) => c.id !== existing?.id && c.name.toLowerCase() === trimmedName.toLowerCase(),
+      )
+    ) {
       onToast('This party is already saved.');
       return;
     }
@@ -122,7 +129,6 @@ export function CustomerEditorView({
           <span className="block text-xs font-semibold text-[var(--mut)] mb-1">Party name *</span>
           <input
             value={name}
-            readOnly={Boolean(existing)}
             placeholder="e.g. Ram Prasad"
             onChange={(e) => setName(e.target.value)}
             className="field-input"
@@ -194,6 +200,28 @@ export function CustomerEditorView({
         </label>
       </div>
 
+      {existing && onDelete && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            if (!confirmDelete) {
+              setConfirmDelete(true);
+              return;
+            }
+            setBusy(true);
+            try {
+              await onDelete();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="w-full mt-3 py-3 rounded-full text-sm font-semibold border border-[var(--err)] text-[var(--err)] bg-[var(--card)] cursor-pointer disabled:opacity-60"
+        >
+          {confirmDelete ? 'Tap again to delete customer' : 'Delete customer'}
+        </button>
+      )}
+
       <div className="fixed left-0 right-0 bottom-0 glass-surface rounded-t-[26px] p-3 z-20">
         <div className="max-w-[480px] mx-auto flex gap-2">
           {!existing && !hideSaveNew && (
@@ -221,31 +249,36 @@ export function CustomerEditorView({
 }
 
 interface SupplierEditorProps {
+  existing?: Supplier | null;
   presetName?: string;
   presetPhone?: string;
   allSuppliers: Supplier[];
   onSave: (s: Supplier) => Promise<void>;
+  onDelete?: () => Promise<void>;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
 
 export function SupplierEditorView({
+  existing = null,
   presetName = '',
   presetPhone = '',
   allSuppliers,
   onSave,
+  onDelete,
   onBack,
   onToast,
 }: SupplierEditorProps) {
-  const [name, setName] = useState(presetName);
-  const [gstin, setGstin] = useState('');
-  const [phone, setPhone] = useState(presetPhone);
-  const [ob, setOb] = useState('');
-  const [asof, setAsof] = useState(todayIso());
-  const [dir, setDir] = useState<'pay' | 'recv'>('pay');
-  const [addr, setAddr] = useState('');
-  const [email, setEmail] = useState('');
+  const [name, setName] = useState(existing?.name || presetName);
+  const [gstin, setGstin] = useState(existing?.gstin || '');
+  const [phone, setPhone] = useState(existing?.phone || presetPhone);
+  const [ob, setOb] = useState(existing?.ob || '');
+  const [asof, setAsof] = useState(existing?.asof || todayIso());
+  const [dir, setDir] = useState<'pay' | 'recv'>(existing?.dir || 'pay');
+  const [addr, setAddr] = useState(existing?.addr || '');
+  const [email, setEmail] = useState(existing?.email || '');
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const handleSave = async () => {
     const trimmed = name.trim();
@@ -258,14 +291,18 @@ export function SupplierEditorView({
       onToast('Check the GSTIN, or leave it blank.');
       return;
     }
-    if (allSuppliers.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) {
+    if (
+      allSuppliers.some(
+        (s) => s.id !== existing?.id && s.name.toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
       onToast('This party is already saved.');
       return;
     }
     setBusy(true);
     try {
       await onSave({
-        id: safeId('v'),
+        id: existing?.id || safeId('v'),
         name: trimmed,
         gstin: cleanGstin,
         phone: phone.trim(),
@@ -291,7 +328,9 @@ export function SupplierEditorView({
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-xl font-bold">Add new party (purchase)</h2>
+        <h2 className="text-xl font-bold">
+          {existing ? 'Edit party (purchase)' : 'Add new party (purchase)'}
+        </h2>
       </div>
 
       <div className="glass-card rounded-[22px] p-4 space-y-3">
@@ -377,6 +416,28 @@ export function SupplierEditorView({
           />
         </label>
       </div>
+
+      {existing && onDelete && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            if (!confirmDelete) {
+              setConfirmDelete(true);
+              return;
+            }
+            setBusy(true);
+            try {
+              await onDelete();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="w-full mt-3 py-3 rounded-full text-sm font-semibold border border-[var(--err)] text-[var(--err)] bg-[var(--card)] cursor-pointer disabled:opacity-60"
+        >
+          {confirmDelete ? 'Tap again to delete party' : 'Delete party'}
+        </button>
+      )}
 
       <div className="fixed left-0 right-0 bottom-0 glass-surface rounded-t-[26px] p-3 z-20">
         <div className="max-w-[480px] mx-auto">

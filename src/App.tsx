@@ -30,9 +30,11 @@ import { auth, googleProvider } from './lib/firebase';
 import {
   applyTheme,
   createNewFirm,
+  deleteCustomer,
   deleteFirm,
   deletePurchase,
   deleteSale,
+  deleteSupplier,
   ensureUserAccount,
   loadAllBillingData,
   loadFirms,
@@ -157,6 +159,7 @@ function BillingApp() {
   const [activeBillKey, setActiveBillKey] = useState(0);
   const [previewSale, setPreviewSale] = useState<BillRecord | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [partyPreset, setPartyPreset] = useState<{ name: string; phone: string }>({
     name: '',
     phone: '',
@@ -1067,7 +1070,13 @@ function BillingApp() {
   const handleSaveSupplier = async (s: Supplier) => {
     if (!user) return;
     const saved = await saveSupplier(user.uid, s, activeFirmId);
-    setData((d) => ({ ...d, suppliers: [...d.suppliers, saved] }));
+    setData((d) => {
+      const idx = d.suppliers.findIndex((x) => x.id === saved.id);
+      const next =
+        idx < 0 ? [...d.suppliers, saved] : d.suppliers.map((x, i) => (i === idx ? saved : x));
+      return { ...d, suppliers: next };
+    });
+    setEditingSupplier(null);
     showToast('Party saved');
     if (supplierReturnTo === 'bill' && activeBill) {
       const updated = {
@@ -1082,6 +1091,42 @@ function BillingApp() {
       goBack('bill');
     } else {
       goBack('purchaseList');
+    }
+  };
+
+  const handleDeleteCustomers = async (ids: string[]) => {
+    if (!user || ids.length === 0) return;
+    try {
+      await Promise.all(ids.map((id) => deleteCustomer(user.uid, id, activeFirmId)));
+      const idSet = new Set(ids);
+      setData((d) => ({ ...d, customers: d.customers.filter((c) => !idSet.has(c.id)) }));
+      showToast(ids.length === 1 ? 'Customer deleted' : `${ids.length} customers deleted`);
+    } catch {
+      showToast('Could not delete customer(s). Check your connection.');
+    }
+  };
+
+  const handleDeleteSuppliers = async (ids: string[]) => {
+    if (!user || ids.length === 0) return;
+    try {
+      await Promise.all(ids.map((id) => deleteSupplier(user.uid, id, activeFirmId)));
+      const idSet = new Set(ids);
+      setData((d) => ({ ...d, suppliers: d.suppliers.filter((s) => !idSet.has(s.id)) }));
+      showToast(ids.length === 1 ? 'Party deleted' : `${ids.length} parties deleted`);
+    } catch {
+      showToast('Could not delete party(ies). Check your connection.');
+    }
+  };
+
+  const handleDeletePurchases = async (ids: string[]) => {
+    if (!user || ids.length === 0) return;
+    try {
+      await Promise.all(ids.map((id) => deletePurchase(user.uid, id, activeFirmId)));
+      const idSet = new Set(ids);
+      setData((d) => ({ ...d, purchases: d.purchases.filter((p) => !idSet.has(p.id)) }));
+      showToast(ids.length === 1 ? 'Purchase deleted' : `${ids.length} purchases deleted`);
+    } catch {
+      showToast('Could not delete purchase(s). Check your connection.');
     }
   };
 
@@ -1225,6 +1270,7 @@ function BillingApp() {
             setPartyReturnTo('parties');
             goScreen('partyForm');
           }}
+          onDeleteParties={handleDeleteCustomers}
           onOpenPurchases={() => goScreen('purchaseList')}
           onOpenGenReport={(m) => {
             setGenMode(m);
@@ -1309,6 +1355,7 @@ function BillingApp() {
             goScreen('partyForm');
           }}
           onOpenSupplierEditor={(presetName, presetPhone) => {
+            setEditingSupplier(null);
             setPartyPreset({ name: presetName, phone: presetPhone });
             setSupplierReturnTo('bill');
             goScreen('supplierForm');
@@ -1341,6 +1388,18 @@ function BillingApp() {
           allCustomers={data.customers}
           hideSaveNew={partyReturnTo === 'bill'}
           onSave={handleSaveCustomer}
+          onDelete={
+            editingCustomer
+              ? async () => {
+                  await handleDeleteCustomers([editingCustomer.id]);
+                  setEditingCustomer(null);
+                  goBack(
+                    partyReturnTo === 'bill' ? 'bill' : 'home',
+                    partyReturnTo === 'bill' ? undefined : 'parties',
+                  );
+                }
+              : undefined
+          }
           onBack={() =>
             goBack(
               partyReturnTo === 'bill' ? 'bill' : 'home',
@@ -1353,10 +1412,21 @@ function BillingApp() {
 
       {screen === 'supplierForm' && (
         <SupplierEditorView
+          key={editingSupplier?.id || 'new-supplier'}
+          existing={editingSupplier}
           presetName={partyPreset.name}
           presetPhone={partyPreset.phone}
           allSuppliers={data.suppliers}
           onSave={handleSaveSupplier}
+          onDelete={
+            editingSupplier
+              ? async () => {
+                  await handleDeleteSuppliers([editingSupplier.id]);
+                  setEditingSupplier(null);
+                  goBack(supplierReturnTo);
+                }
+              : undefined
+          }
           onBack={() => goBack(supplierReturnTo)}
           onToast={showToast}
         />
@@ -1391,15 +1461,22 @@ function BillingApp() {
           onAddPurchase={() => openPurchaseEditor()}
           onEditPurchase={(b) => openPurchaseEditor(b)}
           onDeletePurchase={async (id) => {
-            await deletePurchase(user.uid, id, activeFirmId);
-            setData((d) => ({ ...d, purchases: d.purchases.filter((p) => p.id !== id) }));
-            showToast('Purchase deleted');
+            await handleDeletePurchases([id]);
           }}
+          onDeletePurchases={handleDeletePurchases}
           onAddSupplier={() => {
+            setEditingSupplier(null);
             setPartyPreset({ name: '', phone: '' });
             setSupplierReturnTo('purchaseList');
             goScreen('supplierForm');
           }}
+          onEditSupplier={(s) => {
+            setEditingSupplier(s);
+            setPartyPreset({ name: '', phone: '' });
+            setSupplierReturnTo('purchaseList');
+            goScreen('supplierForm');
+          }}
+          onDeleteSuppliers={handleDeleteSuppliers}
           onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
