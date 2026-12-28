@@ -1,0 +1,682 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable hardened helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function hasParentFirm(userId, firmId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/firms/$(firmId));
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidGstin(val) {
+      return val is string && val.size() <= 15 && val.matches('^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$');
+    }
+
+    function isValidPin(val) {
+      return val is string && val.size() <= 6 && val.matches('^(|\\d{6})$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() >= 8 && val.size() <= 12 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isStr(data.email, 0, 160)
+        && isStr(data.displayName, 0, 120)
+        && isStr(data.photoURL, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFirmSummary(data, userId, firmId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'phone', 'gstin', 'logo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'gstin', 'logo', 'createdAt', 'updatedAt'])
+        && data.id == firmId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.name, 1, 150)
+        && isStr(data.phone, 0, 20)
+        && isValidGstin(data.gstin)
+        && isStr(data.logo, 0, 95000)
+        && (data.logo == '' || data.logo.matches('^data:image/.*'))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'gstin', 'phone', 'phone2', 'email', 'address', 'pin', 'desc', 'logo', 'sign', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'gstin', 'phone', 'phone2', 'email', 'address', 'pin', 'desc', 'logo', 'sign', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.name, 1, 150)
+        && isValidGstin(data.gstin)
+        && isStr(data.phone, 0, 20)
+        && isStr(data.phone2, 0, 20)
+        && isStr(data.email, 0, 160)
+        && isStr(data.address, 0, 400)
+        && isValidPin(data.pin)
+        && isStr(data.desc, 0, 500)
+        && isStr(data.logo, 0, 95000)
+        && (data.logo == '' || data.logo.matches('^data:image/.*'))
+        && isStr(data.sign, 0, 95000)
+        && (data.sign == '' || data.sign.matches('^data:image/.*'))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'pre', 'terms', 'dark', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'pre', 'terms', 'dark', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.pre, 0, 40)
+        && isStr(data.terms, 0, 1000)
+        && data.dark in ['', 'light', 'dark']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBankDetails(data, userId) {
+      return data.keys().hasAll(['ownerId', 'bn', 'ac', 'ifsc', 'hold', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'bn', 'ac', 'ifsc', 'hold', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.bn, 0, 120)
+        && isStr(data.ac, 0, 40)
+        && isStr(data.ifsc, 0, 20)
+        && isStr(data.hold, 0, 120)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethods(data, userId) {
+      return data.keys().hasAll(['ownerId', 'list', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'list', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.list is list
+        && data.list.size() <= 50
+        && (data.list.size() == 0 || isStr(data.list[0], 1, 60))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPnlPeriod(data, userId) {
+      return data.keys().hasAll(['ownerId', 'os', 'cs', 'de', 'ie', 'oi', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'os', 'cs', 'de', 'ie', 'oi', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.os, 0, 24)
+        && isStr(data.cs, 0, 24)
+        && isStr(data.de, 0, 24)
+        && isStr(data.ie, 0, 24)
+        && isStr(data.oi, 0, 24)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, userId, customerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'phone', 'gstin', 'addr', 'ship', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'gstin', 'addr', 'ship', 'email', 'updatedAt'])
+        && data.id == customerId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.name, 1, 150)
+        && isStr(data.phone, 0, 25)
+        && isValidGstin(data.gstin)
+        && isStr(data.addr, 0, 400)
+        && isStr(data.ship, 0, 400)
+        && isStr(data.email, 0, 160)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(data, userId, supplierId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'gstin', 'phone', 'ob', 'asof', 'dir', 'addr', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'gstin', 'phone', 'ob', 'asof', 'dir', 'addr', 'email', 'updatedAt'])
+        && data.id == supplierId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.name, 1, 150)
+        && isValidGstin(data.gstin)
+        && isStr(data.phone, 0, 25)
+        && isStr(data.ob, 0, 24)
+        && isStr(data.asof, 0, 16)
+        && data.dir in ['pay', 'recv']
+        && isStr(data.addr, 0, 400)
+        && isStr(data.email, 0, 160)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'hsn', 'u', 'r', 'wt', 'tx', 'mu', 'iu', 'per', 'su', 'oq', 'cp', 'min', 'cat', 'off', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'hsn', 'u', 'r', 'wt', 'tx', 'mu', 'iu', 'per', 'su', 'oq', 'cp', 'min', 'cat', 'off', 'updatedAt'])
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.name, 1, 150)
+        && isStr(data.hsn, 0, 20)
+        && isStr(data.u, 1, 20)
+        && isStr(data.r, 0, 24)
+        && data.wt in ['0', '1']
+        && data.tx is number && data.tx >= 0 && data.tx <= 17
+        && isStr(data.mu, 0, 20)
+        && isStr(data.iu, 0, 20)
+        && data.per is number && data.per >= 0
+        && isStr(data.su, 0, 20)
+        && isStr(data.oq, 0, 24)
+        && isStr(data.cp, 0, 24)
+        && isStr(data.min, 0, 24)
+        && isStr(data.cat, 0, 80)
+        && data.off is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBillItems(items) {
+      return items is list
+        && items.size() <= 100
+        && (items.size() == 0 || (
+          items[0] is map
+          && isStr(items[0].name, 1, 150)
+          && items[0].q is number
+          && items[0].total is number
+        ));
+    }
+
+    function isValidSaleInvoice(data, userId, saleId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pre', 'no', 'date', 'cust', 'cph', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'pre', 'no', 'date', 'cust', 'cph', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'createdAt', 'updatedAt'])
+        && data.id == saleId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.pre, 0, 40)
+        && isStr(data.no, 1, 30)
+        && isValidDateStr(data.date)
+        && isStr(data.cust, 1, 150)
+        && isStr(data.cph, 0, 25)
+        && isStr(data.eway, 0, 40)
+        && isStr(data.ship, 0, 400)
+        && isValidBillItems(data.items)
+        && isStr(data.tot, 0, 24)
+        && data.total is number && data.total >= 0
+        && data.rc is bool
+        && isStr(data.rv, 0, 24)
+        && isStr(data.prev, 0, 24)
+        && data.due is number
+        && isStr(data.pay, 0, 60)
+        && isStr(data.state, 0, 80)
+        && isStr(data.note, 0, 600)
+        && isStr(data.pic, 0, 120000)
+        && (data.pic == '' || data.pic.matches('^data:image/.*'))
+        && isStr(data.fileName, 0, 160)
+        && isStr(data.fileData, 0, 150000)
+        && isStr(data.tt, 0, 120)
+        && isStr(data.terms, 0, 1000)
+        && data.cash is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseBill(data, userId, purchaseId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pre', 'no', 'date', 'cust', 'cph', 'gstin', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'pre', 'no', 'date', 'cust', 'cph', 'gstin', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'createdAt', 'updatedAt'])
+        && data.id == purchaseId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isStr(data.pre, 0, 40)
+        && isStr(data.no, 0, 30)
+        && isValidDateStr(data.date)
+        && isStr(data.cust, 1, 150)
+        && isStr(data.cph, 0, 25)
+        && isValidGstin(data.gstin)
+        && isStr(data.eway, 0, 40)
+        && isStr(data.ship, 0, 400)
+        && isValidBillItems(data.items)
+        && isStr(data.tot, 0, 24)
+        && data.total is number && data.total >= 0
+        && data.rc is bool
+        && isStr(data.rv, 0, 24)
+        && isStr(data.prev, 0, 24)
+        && data.due is number
+        && isStr(data.pay, 0, 60)
+        && isStr(data.state, 0, 80)
+        && isStr(data.note, 0, 600)
+        && isStr(data.pic, 0, 120000)
+        && (data.pic == '' || data.pic.matches('^data:image/.*'))
+        && isStr(data.fileName, 0, 160)
+        && isStr(data.fileData, 0, 150000)
+        && isStr(data.tt, 0, 120)
+        && isStr(data.terms, 0, 1000)
+        && data.cash is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- User Account Root ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      // --- Default Firm Business Profile ---
+      match /profile/business {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId)
+          && isValidBusinessProfile(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId)
+          && isValidBusinessProfile(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gstin', 'phone', 'phone2', 'email', 'address', 'pin', 'desc', 'logo', 'sign', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if false;
+      }
+
+      // --- Default Firm App Preferences ---
+      match /settings/preferences {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId)
+          && isValidAppSettings(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId)
+          && isValidAppSettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'terms', 'dark', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if false;
+      }
+
+      // --- Default Firm Bank Details ---
+      match /settings/bank {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId)
+          && isValidBankDetails(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId)
+          && isValidBankDetails(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['bn', 'ac', 'ifsc', 'hold', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if false;
+      }
+
+      // --- Default Firm Payment Methods ---
+      match /settings/payments {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) && isValidId(userId)
+          && isValidPaymentMethods(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId)
+          && isValidPaymentMethods(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['list', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if false;
+      }
+
+      // --- Default Firm P&L Period Adjustments ---
+      match /pnlPeriods/{periodKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(periodKey);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(periodKey)
+          && isValidPnlPeriod(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(periodKey)
+          && isValidPnlPeriod(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['os', 'cs', 'de', 'ie', 'oi', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(periodKey) && hasParentUser(userId);
+      }
+
+      // --- Default Firm Customers ---
+      match /customers/{customerId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(customerId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(customerId)
+          && isValidCustomer(incoming(), userId, customerId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(customerId)
+          && isValidCustomer(incoming(), userId, customerId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'gstin', 'addr', 'ship', 'email', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(customerId) && hasParentUser(userId);
+      }
+
+      // --- Default Firm Suppliers ---
+      match /suppliers/{supplierId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(supplierId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(supplierId)
+          && isValidSupplier(incoming(), userId, supplierId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(supplierId)
+          && isValidSupplier(incoming(), userId, supplierId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gstin', 'phone', 'ob', 'asof', 'dir', 'addr', 'email', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(supplierId) && hasParentUser(userId);
+      }
+
+      // --- Default Firm Items / Products ---
+      match /items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidProductItem(incoming(), userId, itemId)
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidProductItem(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'hsn', 'u', 'r', 'wt', 'tx', 'mu', 'iu', 'per', 'su', 'oq', 'cp', 'min', 'cat', 'off', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && hasParentUser(userId);
+      }
+
+      // --- Default Firm Sales Invoices ---
+      match /sales/{saleId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(saleId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(saleId)
+          && isValidSaleInvoice(incoming(), userId, saleId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(saleId)
+          && isValidSaleInvoice(incoming(), userId, saleId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'no', 'date', 'cust', 'cph', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(saleId) && hasParentUser(userId);
+      }
+
+      // --- Default Firm Purchase Bills ---
+      match /purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId)
+          && isValidPurchaseBill(incoming(), userId, purchaseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId)
+          && isValidPurchaseBill(incoming(), userId, purchaseId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'no', 'date', 'cust', 'cph', 'gstin', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId) && hasParentUser(userId);
+      }
+
+      // --- Multiple Firms Registry & Isolated Subcollections ---
+      match /firms/{firmId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+          && isValidFirmSummary(incoming(), userId, firmId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+          && isValidFirmSummary(incoming(), userId, firmId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'gstin', 'logo', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && firmId != 'default' && hasParentUser(userId);
+
+        match /profile/business {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
+          allow list: if false;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidBusinessProfile(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidBusinessProfile(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gstin', 'phone', 'phone2', 'email', 'address', 'pin', 'desc', 'logo', 'sign', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && firmId != 'default' && hasParentFirm(userId, firmId);
+        }
+
+        match /settings/preferences {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
+          allow list: if false;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidAppSettings(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidAppSettings(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'terms', 'dark', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && firmId != 'default' && hasParentFirm(userId, firmId);
+        }
+
+        match /settings/bank {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
+          allow list: if false;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidBankDetails(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidBankDetails(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bn', 'ac', 'ifsc', 'hold', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && firmId != 'default' && hasParentFirm(userId, firmId);
+        }
+
+        match /settings/payments {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
+          allow list: if false;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidPaymentMethods(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId)
+            && isValidPaymentMethods(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['list', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && firmId != 'default' && hasParentFirm(userId, firmId);
+        }
+
+        match /pnlPeriods/{periodKey} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(periodKey);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(periodKey)
+            && isValidPnlPeriod(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(periodKey)
+            && isValidPnlPeriod(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['os', 'cs', 'de', 'ie', 'oi', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(periodKey) && hasParentFirm(userId, firmId);
+        }
+
+        match /customers/{customerId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(customerId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(customerId)
+            && isValidCustomer(incoming(), userId, customerId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(customerId)
+            && isValidCustomer(incoming(), userId, customerId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'gstin', 'addr', 'ship', 'email', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(customerId) && hasParentFirm(userId, firmId);
+        }
+
+        match /suppliers/{supplierId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(supplierId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(supplierId)
+            && isValidSupplier(incoming(), userId, supplierId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(supplierId)
+            && isValidSupplier(incoming(), userId, supplierId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gstin', 'phone', 'ob', 'asof', 'dir', 'addr', 'email', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(supplierId) && hasParentFirm(userId, firmId);
+        }
+
+        match /items/{itemId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(itemId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(itemId)
+            && isValidProductItem(incoming(), userId, itemId)
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(itemId)
+            && isValidProductItem(incoming(), userId, itemId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'hsn', 'u', 'r', 'wt', 'tx', 'mu', 'iu', 'per', 'su', 'oq', 'cp', 'min', 'cat', 'off', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(itemId) && hasParentFirm(userId, firmId);
+        }
+
+        match /sales/{saleId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(saleId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(saleId)
+            && isValidSaleInvoice(incoming(), userId, saleId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(saleId)
+            && isValidSaleInvoice(incoming(), userId, saleId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'no', 'date', 'cust', 'cph', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(saleId) && hasParentFirm(userId, firmId);
+        }
+
+        match /purchases/{purchaseId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(purchaseId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(purchaseId)
+            && isValidPurchaseBill(incoming(), userId, purchaseId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(purchaseId)
+            && isValidPurchaseBill(incoming(), userId, purchaseId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'no', 'date', 'cust', 'cph', 'gstin', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(purchaseId) && hasParentFirm(userId, firmId);
+        }
+      }
+    }
+  }
+}

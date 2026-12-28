@@ -1,0 +1,330 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Authenticated Google user account root record for ownership and isolation.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "BusinessProfile": {
+      "title": "Business Profile",
+      "description": "Business identity, contact info, GSTIN, logo, and signature for invoices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "gstin": { "type": "string", "maxLength": 15, "pattern": "^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "phone2": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 400 },
+        "pin": { "type": "string", "maxLength": 6, "pattern": "^(|\\d{6})$" },
+        "desc": { "type": "string", "maxLength": 500 },
+        "logo": { "type": "string", "maxLength": 95000 },
+        "sign": { "type": "string", "maxLength": 95000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "gstin", "phone", "phone2", "email", "address", "pin", "desc", "logo", "sign", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "App Settings",
+      "description": "Default invoice prefix, terms, and theme appearance preference.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pre": { "type": "string", "maxLength": 40 },
+        "terms": { "type": "string", "maxLength": 1000 },
+        "dark": { "type": "string", "enum": ["", "light", "dark"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "pre", "terms", "dark", "updatedAt"]
+    },
+    "BankDetails": {
+      "title": "Bank Details",
+      "description": "Bank account info printed on invoices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bn": { "type": "string", "maxLength": 120 },
+        "ac": { "type": "string", "maxLength": 40 },
+        "ifsc": { "type": "string", "maxLength": 20 },
+        "hold": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "bn", "ac", "ifsc", "hold", "updatedAt"]
+    },
+    "PaymentMethods": {
+      "title": "Payment Methods",
+      "description": "User-defined custom payment type labels (bounded to 50 items).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "list": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "list", "updatedAt"]
+    },
+    "PnlPeriod": {
+      "title": "Profit and Loss Period Adjustments",
+      "description": "Manual stock and expense adjustments for a date range key.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "os": { "type": "string", "maxLength": 24 },
+        "cs": { "type": "string", "maxLength": 24 },
+        "de": { "type": "string", "maxLength": 24 },
+        "ie": { "type": "string", "maxLength": 24 },
+        "oi": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "os", "cs", "de", "ie", "oi", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer Party",
+      "description": "Customer directory entry for sales invoicing and statements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 25 },
+        "gstin": { "type": "string", "maxLength": 15, "pattern": "^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$" },
+        "addr": { "type": "string", "maxLength": 400 },
+        "ship": { "type": "string", "maxLength": 400 },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "phone", "gstin", "addr", "ship", "email", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier Party",
+      "description": "Supplier directory entry for purchase bills.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "gstin": { "type": "string", "maxLength": 15, "pattern": "^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$" },
+        "phone": { "type": "string", "maxLength": 25 },
+        "ob": { "type": "string", "maxLength": 24 },
+        "asof": { "type": "string", "maxLength": 16 },
+        "dir": { "type": "string", "enum": ["pay", "recv"] },
+        "addr": { "type": "string", "maxLength": 400 },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "gstin", "phone", "ob", "asof", "dir", "addr", "email", "updatedAt"]
+    },
+    "ProductItem": {
+      "title": "Product or Service Item",
+      "description": "Catalog item with HSN/SAC code, unit conversions, rate, tax, and stock config.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "hsn": { "type": "string", "maxLength": 20 },
+        "u": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "r": { "type": "string", "maxLength": 24 },
+        "wt": { "type": "string", "enum": ["0", "1"] },
+        "tx": { "type": "number" },
+        "mu": { "type": "string", "maxLength": 20 },
+        "iu": { "type": "string", "maxLength": 20 },
+        "per": { "type": "number" },
+        "su": { "type": "string", "maxLength": 20 },
+        "oq": { "type": "string", "maxLength": 24 },
+        "cp": { "type": "string", "maxLength": 24 },
+        "min": { "type": "string", "maxLength": 24 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "off": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "hsn", "u", "r", "wt", "tx", "mu", "iu", "per", "su", "oq", "cp", "min", "cat", "off", "updatedAt"]
+    },
+    "SaleInvoice": {
+      "title": "Sale Invoice",
+      "description": "GST sale invoice document belonging to a user account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pre": { "type": "string", "maxLength": 40 },
+        "no": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 12, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "cust": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "cph": { "type": "string", "maxLength": 25 },
+        "eway": { "type": "string", "maxLength": 40 },
+        "ship": { "type": "string", "maxLength": 400 },
+        "items": { "type": "array" },
+        "tot": { "type": "string", "maxLength": 24 },
+        "total": { "type": "number" },
+        "rc": { "type": "boolean" },
+        "rv": { "type": "string", "maxLength": 24 },
+        "prev": { "type": "string", "maxLength": 24 },
+        "due": { "type": "number" },
+        "pay": { "type": "string", "maxLength": 60 },
+        "state": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 600 },
+        "pic": { "type": "string", "maxLength": 120000 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileData": { "type": "string", "maxLength": 150000 },
+        "tt": { "type": "string", "maxLength": 120 },
+        "terms": { "type": "string", "maxLength": 1000 },
+        "cash": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "pre", "no", "date", "cust", "cph", "eway", "ship", "items", "tot", "total", "rc", "rv", "prev", "due", "pay", "state", "note", "pic", "fileName", "fileData", "tt", "terms", "cash", "createdAt", "updatedAt"]
+    },
+    "PurchaseBill": {
+      "title": "Purchase Bill",
+      "description": "Supplier purchase bill document belonging to a user account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pre": { "type": "string", "maxLength": 40 },
+        "no": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 12, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "cust": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "cph": { "type": "string", "maxLength": 25 },
+        "gstin": { "type": "string", "maxLength": 15, "pattern": "^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$" },
+        "eway": { "type": "string", "maxLength": 40 },
+        "ship": { "type": "string", "maxLength": 400 },
+        "items": { "type": "array" },
+        "tot": { "type": "string", "maxLength": 24 },
+        "total": { "type": "number" },
+        "rc": { "type": "boolean" },
+        "rv": { "type": "string", "maxLength": 24 },
+        "prev": { "type": "string", "maxLength": 24 },
+        "due": { "type": "number" },
+        "pay": { "type": "string", "maxLength": 60 },
+        "state": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 600 },
+        "pic": { "type": "string", "maxLength": 120000 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileData": { "type": "string", "maxLength": 150000 },
+        "tt": { "type": "string", "maxLength": 120 },
+        "terms": { "type": "string", "maxLength": 1000 },
+        "cash": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "pre", "no", "date", "cust", "cph", "gstin", "eway", "ship", "items", "tot", "total", "rc", "rv", "prev", "due", "pay", "state", "note", "pic", "fileName", "fileData", "tt", "terms", "cash", "createdAt", "updatedAt"]
+    },
+    "FirmSummary": {
+      "title": "Firm Summary",
+      "description": "Metadata record for a business firm belonging to a user account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "gstin": { "type": "string", "maxLength": 15, "pattern": "^(|\\d{2}[A-Z]{5}\\d{4}[A-Z][A-Z\\d]{3})$" },
+        "logo": { "type": "string", "maxLength": 95000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "phone", "gstin", "logo", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserAccount" },
+      "description": "Authenticated Google user root account document."
+    },
+    "/users/{userId}/firms/{firmId}": {
+      "schema": { "$ref": "FirmSummary" },
+      "description": "Metadata list of firms owned by the user; additional firms store isolated data underneath."
+    },
+    "/users/{userId}/profile/business": {
+      "schema": { "$ref": "BusinessProfile" },
+      "description": "Default firm business profile, logo, and signature."
+    },
+    "/users/{userId}/settings/preferences": {
+      "schema": { "$ref": "AppSettings" },
+      "description": "Default firm invoice prefix, default terms, and theme."
+    },
+    "/users/{userId}/settings/bank": {
+      "schema": { "$ref": "BankDetails" },
+      "description": "Default firm bank details for invoices."
+    },
+    "/users/{userId}/settings/payments": {
+      "schema": { "$ref": "PaymentMethods" },
+      "description": "Default firm custom payment methods list."
+    },
+    "/users/{userId}/pnlPeriods/{periodKey}": {
+      "schema": { "$ref": "PnlPeriod" },
+      "description": "Default firm manual P&L stock and expense adjustments per date range."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Default firm customer parties."
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "Supplier" },
+      "description": "Default firm supplier parties."
+    },
+    "/users/{userId}/items/{itemId}": {
+      "schema": { "$ref": "ProductItem" },
+      "description": "Default firm product/service catalog and stock settings."
+    },
+    "/users/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "SaleInvoice" },
+      "description": "Default firm GST sale invoices."
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "PurchaseBill" },
+      "description": "Default firm purchase bills."
+    },
+    "/users/{userId}/firms/{firmId}/profile/business": {
+      "schema": { "$ref": "BusinessProfile" },
+      "description": "Firm-specific business profile, logo, and signature."
+    },
+    "/users/{userId}/firms/{firmId}/settings/preferences": {
+      "schema": { "$ref": "AppSettings" },
+      "description": "Firm-specific invoice prefix, default terms, and theme."
+    },
+    "/users/{userId}/firms/{firmId}/settings/bank": {
+      "schema": { "$ref": "BankDetails" },
+      "description": "Firm-specific bank details."
+    },
+    "/users/{userId}/firms/{firmId}/settings/payments": {
+      "schema": { "$ref": "PaymentMethods" },
+      "description": "Firm-specific custom payment methods."
+    },
+    "/users/{userId}/firms/{firmId}/pnlPeriods/{periodKey}": {
+      "schema": { "$ref": "PnlPeriod" },
+      "description": "Firm-specific P&L period adjustments."
+    },
+    "/users/{userId}/firms/{firmId}/customers/{customerId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Firm-specific customer parties."
+    },
+    "/users/{userId}/firms/{firmId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "Supplier" },
+      "description": "Firm-specific supplier parties."
+    },
+    "/users/{userId}/firms/{firmId}/items/{itemId}": {
+      "schema": { "$ref": "ProductItem" },
+      "description": "Firm-specific product/service catalog and stock settings."
+    },
+    "/users/{userId}/firms/{firmId}/sales/{saleId}": {
+      "schema": { "$ref": "SaleInvoice" },
+      "description": "Firm-specific GST sale invoices."
+    },
+    "/users/{userId}/firms/{firmId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "PurchaseBill" },
+      "description": "Firm-specific purchase bills."
+    }
+  }
+}

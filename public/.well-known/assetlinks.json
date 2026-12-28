@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.xotific.billing",
+      "sha256_cert_fingerprints": [
+        "A1:6A:3A:F4:20:6F:72:F0:9B:12:7F:5E:DD:D1:42:64:7C:45:D5:67:98:23:B5:A9:D7:95:78:28:82:00:19:E6"
+      ]
+    }
+  }
+]

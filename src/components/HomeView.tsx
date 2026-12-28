@@ -1,0 +1,602 @@
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Home,
+  Menu,
+  MoreVertical,
+  RefreshCw,
+  Share2,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  GST_REPORT_NAMES,
+  type BillRecord,
+  type BusinessProfile,
+  type Customer,
+  type GstReportName,
+} from '../types/billing';
+import { iso, M, N, nice, R, rs } from '../lib/format';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface HomeViewProps {
+  profile: BusinessProfile;
+  sales: BillRecord[];
+  customers: Customer[];
+  homeTab: 'tx' | 'parties' | 'menu';
+  firmsCount?: number;
+  syncing?: boolean;
+  onSync?: () => void;
+  onSetHomeTab: (tab: 'tx' | 'parties' | 'menu') => void;
+  onOpenProfile: () => void;
+  onOpenFirms: () => void;
+  onNewSale: () => void;
+  onEditSale: (s: BillRecord) => void;
+  onDownloadSale: (s: BillRecord) => void;
+  onShareSale: (s: BillRecord) => void;
+  onMoreSale: (s: BillRecord) => void;
+  onOpenSaleReport: () => void;
+  onOpenStatement: (customerName?: string) => void;
+  onAddParty: () => void;
+  onEditParty: (c: Customer) => void;
+  onOpenPurchases: () => void;
+  onOpenGenReport: (mode: 'pr' | 'pl') => void;
+  onOpenGstReport: (name: GstReportName) => void;
+  onOpenStock: () => void;
+  onOpenSettings: () => void;
+  onOpenBackup: () => void;
+  onToast: (msg: string) => void;
+}
+
+export function HomeView(props: HomeViewProps) {
+  const {
+    profile,
+    sales,
+    customers,
+    homeTab,
+    firmsCount = 1,
+    syncing,
+    onSync,
+    onSetHomeTab,
+    onOpenProfile,
+    onOpenFirms,
+    onNewSale,
+    onEditSale,
+    onDownloadSale,
+    onShareSale,
+    onMoreSale,
+    onOpenSaleReport,
+    onOpenStatement,
+    onAddParty,
+    onEditParty,
+    onOpenPurchases,
+    onOpenGenReport,
+    onOpenGstReport,
+    onOpenStock,
+    onOpenSettings,
+    onOpenBackup,
+    onToast,
+  } = props;
+
+  const [txQuery, setTxQuery] = useState('');
+  const [partyQuery, setPartyQuery] = useState('');
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [openSubMenu, setOpenSubMenu] = useState<string | null>(null);
+
+  const greeting = useMemo(() => {
+    const h = new Date().getHours();
+    return h < 12 ? 'Good morning,' : h < 17 ? 'Good afternoon,' : 'Good evening,';
+  }, []);
+
+  const stats = useMemo(() => {
+    const now = new Date();
+    const curKey = iso(new Date(now.getFullYear(), now.getMonth(), 1)).slice(0, 7);
+    const prevKey = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+    const curBills = sales.filter((s) => s.date.startsWith(curKey));
+    const prevBills = sales.filter((s) => s.date.startsWith(prevKey));
+    const curTotal = curBills.reduce((a, s) => a + s.total, 0);
+    const prevTotal = prevBills.reduce((a, s) => a + s.total, 0);
+    const dueTotal = sales.reduce((a, s) => a + s.due, 0);
+    const change = prevTotal
+      ? `, ${curTotal >= prevTotal ? 'up' : 'down'} ${Math.abs(Math.round(((curTotal - prevTotal) / prevTotal) * 100))}% on last month`
+      : '';
+    return { curTotal, dueTotal, curCount: curBills.length, change };
+  }, [sales]);
+
+  const filteredSales = useMemo(() => {
+    const q = txQuery.toLowerCase();
+    return [...sales]
+      .sort((a, b) => b.date.localeCompare(a.date) || N(b.no) - N(a.no))
+      .filter((s) => `${s.cust}${s.pre}${s.no}`.toLowerCase().includes(q));
+  }, [sales, txQuery]);
+
+  const balanceOf = (name: string) => {
+    const l = sales
+      .filter((s) => s.cust.toLowerCase() === name.toLowerCase())
+      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
+    return R(l.reduce((a, s) => a + s.due, N(l[0]?.prev)));
+  };
+
+  const filteredParties = useMemo(() => {
+    const q = partyQuery.toLowerCase();
+    return customers.filter((c) => c.name.toLowerCase().includes(q));
+  }, [customers, partyQuery]);
+
+  const soon = (label: string) => () => onToast(`${label} is coming later.`);
+
+  return (
+    <section className="pb-40 anim-rise">
+      {/* Header */}
+      <div className="flex items-center gap-3 pb-3 mb-4 border-b border-[var(--line)]">
+        <button
+          type="button"
+          onClick={onOpenProfile}
+          aria-label="Open business profile"
+          className="w-[52px] h-[52px] rounded-full flex-none font-bold text-lg bg-[var(--ink)] text-[var(--bg)] bg-cover bg-center border border-[var(--line)] cursor-pointer active:scale-95 transition overflow-hidden"
+          style={profile.logo ? { backgroundImage: `url("${profile.logo}")` } : undefined}
+        >
+          {profile.logo ? '' : (profile.name || 'B').charAt(0).toUpperCase()}
+        </button>
+        <button
+          type="button"
+          onClick={onOpenFirms}
+          aria-label="Switch or manage firms"
+          className="min-w-0 flex-1 text-left cursor-pointer active:opacity-75 transition"
+        >
+          <div className="text-xs font-medium text-[var(--mut)]">{greeting}</div>
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="text-xl font-bold tracking-tight truncate">{profile.name}</span>
+            <ChevronDown className="w-4 h-4 text-[var(--mut)] shrink-0" />
+          </div>
+          {firmsCount > 1 && (
+            <div className="text-[11px] font-medium text-[var(--mut)]">
+              {firmsCount} firms • Tap to switch
+            </div>
+          )}
+        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <PWAInstallButton compact />
+          {onSync && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={onSync}
+              aria-label="Sync now"
+              className="w-10 h-10 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--card)] cursor-pointer active:scale-95 transition disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Stats Grid (Transactions tab only) */}
+      {homeTab === 'tx' && (
+        <div className="grid grid-cols-2 gap-2.5 mb-3.5">
+          <button
+            type="button"
+            onClick={onOpenSaleReport}
+            className="stat-hero col-span-2 text-left rounded-[22px] p-5 cursor-pointer active:scale-[0.99] transition"
+          >
+            <span className="block text-xs font-medium text-[var(--mut)]">
+              Sales this month{stats.change}
+            </span>
+            <span className="block text-4xl font-semibold tracking-tight mt-0.5 break-words">
+              {rs(stats.curTotal)}
+            </span>
+          </button>
+          <div className="glass-card rounded-[22px] p-3.5">
+            <span className="block text-xs font-medium text-[var(--mut)]">Balance due</span>
+            <span className="block text-2xl font-bold mt-0.5 break-words">
+              {rs(stats.dueTotal)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSaleReport}
+            className="glass-card text-left rounded-[22px] p-3.5 cursor-pointer active:scale-[0.99] transition"
+          >
+            <span className="block text-xs font-medium text-[var(--mut)]">Bills this month</span>
+            <span className="block text-2xl font-bold mt-0.5">{stats.curCount}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Tabs (Home only) */}
+      {homeTab !== 'menu' && (
+        <div className="flex gap-2 mb-3">
+          <button
+            type="button"
+            onClick={() => onSetHomeTab('tx')}
+            className={`flex-1 py-2.5 px-4 rounded-full text-sm font-semibold border cursor-pointer transition ${
+              homeTab === 'tx'
+                ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                : 'glass-card text-[var(--mut)]'
+            }`}
+          >
+            Transactions
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetHomeTab('parties')}
+            className={`flex-1 py-2.5 px-4 rounded-full text-sm font-semibold border cursor-pointer transition ${
+              homeTab === 'parties'
+                ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                : 'glass-card text-[var(--mut)]'
+            }`}
+          >
+            Parties
+          </button>
+        </div>
+      )}
+
+      {/* Transactions Tab */}
+      {homeTab === 'tx' && (
+        <div className="anim-rise">
+          <button
+            type="button"
+            onClick={onOpenSaleReport}
+            className="glass-card w-full py-3 rounded-full text-sm font-semibold text-[var(--ink)] mb-3 cursor-pointer active:scale-[0.99] transition"
+          >
+            Sale report
+          </button>
+          <input
+            type="search"
+            value={txQuery}
+            onChange={(e) => setTxQuery(e.target.value)}
+            placeholder="Search transactions"
+            aria-label="Search transactions"
+            className="field-input mb-3"
+          />
+          <div className="flex flex-col gap-2.5">
+            {filteredSales.map((s) => (
+              <div
+                key={s.id}
+                onClick={() => onEditSale(s)}
+                className="glass-card rounded-[22px] p-4 cursor-pointer active:scale-[0.99] transition"
+              >
+                <div className="flex justify-between items-start gap-3">
+                  <div className="min-w-0">
+                    <div className="font-bold text-base truncate">{s.cust}</div>
+                    <div className="text-xs text-[var(--mut)]">
+                      {s.pre}
+                      {s.no}, {s.date}
+                    </div>
+                    <div className="text-xs text-[var(--mut)]">Balance {M(s.due)}</div>
+                  </div>
+                  <div className="font-bold text-lg shrink-0">{M(s.total)}</div>
+                </div>
+                <div className="flex justify-end gap-2 mt-2.5">
+                  <button
+                    type="button"
+                    aria-label="Download"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDownloadSale(s);
+                    }}
+                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Share"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onShareSale(s);
+                    }}
+                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="More"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoreSale(s);
+                    }}
+                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {filteredSales.length === 0 && (
+              <p className="text-sm text-[var(--mut)] text-center py-6">
+                {txQuery ? 'No matching sales.' : 'No sales yet. Tap New sale.'}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Parties Tab */}
+      {homeTab === 'parties' && (
+        <div className="anim-rise">
+          <button
+            type="button"
+            onClick={() => onOpenStatement()}
+            className="glass-card w-full py-3 rounded-full text-sm font-semibold text-[var(--ink)] mb-3 cursor-pointer"
+          >
+            Party statement
+          </button>
+          <input
+            type="search"
+            value={partyQuery}
+            onChange={(e) => setPartyQuery(e.target.value)}
+            placeholder="Search any party"
+            aria-label="Search parties"
+            className="field-input mb-3"
+          />
+          <div className="flex flex-col gap-2.5">
+            {filteredParties.map((c) => {
+              const l = sales
+                .filter((s) => s.cust.toLowerCase() === c.name.toLowerCase())
+                .sort((a, b) => a.date.localeCompare(b.date));
+              const bal = balanceOf(c.name);
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => onOpenStatement(c.name)}
+                  className="glass-card rounded-[22px] p-4 flex justify-between items-center gap-3 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-base truncate">{c.name}</div>
+                    <div className="text-xs text-[var(--mut)]">
+                      {l.length ? nice(l[l.length - 1].date) : c.phone || 'No sales yet'}
+                    </div>
+                  </div>
+                  <div className="text-right flex flex-col items-end gap-1 shrink-0">
+                    <div className="font-bold text-base">{M(bal)}</div>
+                    {bal > 0 && <div className="text-[11px] text-[var(--mut)]">You&apos;ll get</div>}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditParty(c);
+                      }}
+                      className="text-xs font-semibold px-3 py-1 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredParties.length === 0 && (
+              <p className="text-sm text-[var(--mut)] text-center py-6">No parties found.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Menu Tab */}
+      {homeTab === 'menu' && (
+        <div className="glass-card rounded-[22px] px-4 py-1.5 anim-rise">
+          {/* Sale */}
+          <MenuGroup
+            label="Sale"
+            isOpen={openMenu === 'Sale'}
+            onToggle={() => setOpenMenu(openMenu === 'Sale' ? null : 'Sale')}
+          >
+            <MenuItem label="Sale invoice" onClick={onOpenSaleReport} />
+            <MenuItem label="Payment-In" onClick={soon('Payment-In')} />
+            <MenuItem label="Sale return (credit note)" onClick={soon('Sale return')} />
+            <MenuItem label="Estimate / Quotation" onClick={soon('Estimate / Quotation')} />
+            <MenuItem label="Sale order" onClick={soon('Sale order')} />
+            <MenuItem label="Delivery challan" onClick={soon('Delivery challan')} />
+            <MenuItem label="Mobile POS" onClick={soon('Mobile POS')} />
+          </MenuGroup>
+
+          {/* Purchase */}
+          <MenuGroup
+            label="Purchase"
+            isOpen={openMenu === 'Purchase'}
+            onToggle={() => setOpenMenu(openMenu === 'Purchase' ? null : 'Purchase')}
+          >
+            <MenuItem label="Purchase bills" onClick={onOpenPurchases} />
+            <MenuItem label="Payment-Out" onClick={soon('Payment-Out')} />
+            <MenuItem label="Purchase return (debit note)" onClick={soon('Purchase return')} />
+            <MenuItem label="Purchase order" onClick={soon('Purchase order')} />
+          </MenuGroup>
+
+          {/* Reports */}
+          <MenuGroup
+            label="Reports"
+            isOpen={openMenu === 'Reports'}
+            onToggle={() => setOpenMenu(openMenu === 'Reports' ? null : 'Reports')}
+          >
+            <MenuSubGroup
+              label="Transaction"
+              isOpen={openSubMenu === 'Transaction'}
+              onToggle={() =>
+                setOpenSubMenu(openSubMenu === 'Transaction' ? null : 'Transaction')
+              }
+            >
+              <MenuItem nested label="Sale report" onClick={onOpenSaleReport} />
+              <MenuItem nested label="Purchase report" onClick={() => onOpenGenReport('pr')} />
+              <MenuItem nested label="Profit and loss" onClick={() => onOpenGenReport('pl')} />
+            </MenuSubGroup>
+            <MenuSubGroup
+              label="GST reports"
+              isOpen={openSubMenu === 'GST'}
+              onToggle={() => setOpenSubMenu(openSubMenu === 'GST' ? null : 'GST')}
+            >
+              {GST_REPORT_NAMES.map((name) => (
+                <MenuItem
+                  key={name}
+                  nested
+                  label={name}
+                  onClick={() => onOpenGstReport(name)}
+                />
+              ))}
+            </MenuSubGroup>
+            <MenuSubGroup
+              label="Item / stock reports"
+              isOpen={openSubMenu === 'Stock'}
+              onToggle={() => setOpenSubMenu(openSubMenu === 'Stock' ? null : 'Stock')}
+            >
+              <MenuItem nested label="Stock summary report" onClick={onOpenStock} />
+            </MenuSubGroup>
+          </MenuGroup>
+
+          <button
+            type="button"
+            onClick={onOpenFirms}
+            className="w-full flex items-center justify-between py-4 border-b border-[var(--line)] font-semibold text-base text-[var(--ink)] cursor-pointer"
+          >
+            <span>Multiple firms</span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mut)]">
+              {firmsCount > 1 ? `${firmsCount} firms` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="w-full flex items-center justify-between py-4 border-b border-[var(--line)] font-semibold text-base text-[var(--ink)] cursor-pointer"
+          >
+            <span>Settings</span>
+            <ChevronRight className="w-4 h-4 text-[var(--mut)]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBackup}
+            className="w-full flex items-center justify-between py-4 font-semibold text-base text-[var(--ink)] cursor-pointer"
+          >
+            <span>Backup and restore</span>
+            <ChevronRight className="w-4 h-4 text-[var(--mut)]" />
+          </button>
+        </div>
+      )}
+
+      {/* Floating Bottom Dock */}
+      <div className="no-print fixed left-0 right-0 bottom-0 pb-4 pt-2 px-3 z-20 pointer-events-none">
+        <div className="max-w-[480px] mx-auto flex flex-col items-center gap-2.5">
+          {homeTab === 'tx' && (
+            <button
+              type="button"
+              onClick={onNewSale}
+              className="pointer-events-auto px-6 py-3 rounded-full bg-[var(--acc)] text-[var(--on)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer"
+            >
+              + New sale
+            </button>
+          )}
+          {homeTab === 'parties' && (
+            <button
+              type="button"
+              onClick={onAddParty}
+              className="pointer-events-auto px-6 py-3 rounded-full bg-[var(--acc)] text-[var(--on)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer"
+            >
+              + Add new party
+            </button>
+          )}
+          <nav className="dock-pill pointer-events-auto flex gap-1 p-1.5 rounded-full w-[240px]">
+            <button
+              type="button"
+              onClick={() => onSetHomeTab('tx')}
+              className={`flex-1 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                homeTab !== 'menu' ? 'bg-white text-[#16161c]' : 'text-[#bbbcc8]'
+              }`}
+            >
+              <Home className="w-4 h-4" />
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetHomeTab('menu')}
+              className={`flex-1 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                homeTab === 'menu' ? 'bg-white text-[#16161c]' : 'text-[#bbbcc8]'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+              Menu
+            </button>
+          </nav>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MenuGroup({
+  label,
+  isOpen,
+  onToggle,
+  children,
+}: {
+  label: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="border-b border-[var(--line)]">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+        className="w-full flex items-center justify-between py-4 font-semibold text-base text-[var(--ink)] cursor-pointer"
+      >
+        <span>{label}</span>
+        <ChevronDown
+          className={`w-4 h-4 text-[var(--mut)] transition-transform ${isOpen ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {isOpen && <div className="pb-2 pl-3 flex flex-col gap-0.5 anim-rise">{children}</div>}
+    </div>
+  );
+}
+
+function MenuSubGroup({
+  label,
+  isOpen,
+  onToggle,
+  children,
+}: {
+  label: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+        className="w-full flex items-center justify-between py-2.5 px-2 rounded-xl text-left text-sm font-semibold text-[var(--mut)] hover:text-[var(--ink)] cursor-pointer"
+      >
+        <span>{label}</span>
+        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+      {isOpen && <div className="pl-4 flex flex-col gap-0.5">{children}</div>}
+    </div>
+  );
+}
+
+function MenuItem({
+  label,
+  onClick,
+  nested,
+}: {
+  label: string;
+  onClick: () => void;
+  nested?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full text-left py-2.5 px-2 rounded-xl text-sm font-medium text-[var(--mut)] hover:text-[var(--ink)] active:bg-[var(--bg)] cursor-pointer ${
+        nested ? 'text-[13px]' : ''
+      }`}
+    >
+      {label}
+    </button>
+  );
+}

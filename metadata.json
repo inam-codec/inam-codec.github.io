@@ -1,0 +1,6 @@
+{
+  "name": "Xotific Billing",
+  "description": "GST billing, invoicing, inventory, and accounting book synced securely with your Google account via Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
