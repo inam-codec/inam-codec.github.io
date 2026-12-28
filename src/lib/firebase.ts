@@ -21,6 +21,9 @@ function createDb(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        // Avoid WebChannel streaming stalls in sandboxed iframes, mobile proxies, and firewalls.
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 15 },
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -86,12 +89,36 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export class FirestoreOfflineError extends Error {
+  constructor(message = 'Could not reach Cloud Firestore while offline.') {
+    super(message);
+    this.name = 'FirestoreOfflineError';
+  }
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (error instanceof FirestoreOfflineError) return true;
+  const code = (error as { code?: string })?.code;
+  if (code === 'unavailable') return true;
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend')
+  );
+}
+
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'not-found') {
       console.error('Please check your Firebase configuration.');
+      return;
+    }
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Cloud Firestore is temporarily unreachable; using cached data until reconnected.');
     }
   }
 }

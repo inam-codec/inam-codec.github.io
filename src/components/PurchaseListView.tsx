@@ -1,4 +1,4 @@
-import { ArrowLeft, Trash2 } from 'lucide-react';
+import { ArrowLeft, Sparkles, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { BillRecord, BusinessProfile, Supplier } from '../types/billing';
 import { downloadBlob, M, N, nice, R, shareOrDownload, textPdfBlob } from '../lib/format';
@@ -9,6 +9,7 @@ interface PurchaseListViewProps {
   purchases: BillRecord[];
   suppliers: Supplier[];
   onAddPurchase: () => void;
+  onScanBill?: () => void;
   onEditPurchase: (b: BillRecord) => void;
   onDeletePurchase: (id: string) => Promise<void>;
   onDeletePurchases: (ids: string[]) => Promise<void>;
@@ -24,6 +25,7 @@ export function PurchaseListView({
   purchases,
   suppliers,
   onAddPurchase,
+  onScanBill,
   onEditPurchase,
   onDeletePurchase,
   onDeletePurchases,
@@ -422,14 +424,34 @@ export function PurchaseListView({
                   ? `Tap again to delete (${selectedIds.length})`
                   : `Delete selected (${selectedIds.length})`}
             </button>
-          ) : (
+          ) : byParty ? (
             <button
               type="button"
-              onClick={() => (byParty ? onAddSupplier() : onAddPurchase())}
+              onClick={onAddSupplier}
               className="w-full py-3 rounded-full font-bold bg-[var(--ink)] text-[var(--bg)] cursor-pointer"
             >
-              {byParty ? '+ Add new party' : '+ Add purchase'}
+              + Add new party
             </button>
+          ) : (
+            <div className="flex gap-2">
+              {onScanBill && (
+                <button
+                  type="button"
+                  onClick={onScanBill}
+                  className="flex-1 py-3 rounded-full font-bold border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-4 h-4 text-[var(--acc)]" />
+                  Scan bill
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onAddPurchase}
+                className="flex-1 py-3 rounded-full font-bold bg-[var(--ink)] text-[var(--bg)] cursor-pointer"
+              >
+                + Add purchase
+              </button>
+            </div>
           )}
         </div>
       </div>

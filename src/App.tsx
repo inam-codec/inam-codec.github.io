@@ -26,7 +26,7 @@ import {
   type ScreenId,
   type Supplier,
 } from './types/billing';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, googleProvider, isFirestoreOfflineError } from './lib/firebase';
 import {
   applyTheme,
   createNewFirm,
@@ -80,6 +80,8 @@ import {
   SettingsView,
   validateBackupJson,
 } from './components/SettingsBackupViews';
+import { buildBillRecordFromScan, type ScannedBillData } from './lib/billScanner';
+import { ScanBillModal } from './components/ScanBillModal';
 import { SheetModal, type SheetAction } from './components/SheetModal';
 import { StockSummaryView } from './components/StockSummaryView';
 import { Toast } from './components/Toast';
@@ -169,6 +171,10 @@ function BillingApp() {
   const [statementParty, setStatementParty] = useState('');
   const [genMode, setGenMode] = useState<'pr' | 'pl'>('pl');
   const [gstName, setGstName] = useState<GstReportName>('GSTR-1');
+  const [scanModal, setScanModal] = useState<{
+    open: boolean;
+    defaultMode: 'auto' | 'sale' | 'purchase';
+  }>({ open: false, defaultMode: 'auto' });
 
   useEffect(() => {
     activeBillRef.current = activeBill;
@@ -453,8 +459,14 @@ function BillingApp() {
       ]);
       if (loadedFirms.length) setFirms(loadedFirms);
       if (!silent) showToast('Synced with your Google account');
-    } catch {
-      if (!silent) showToast('Could not sync. Check your connection.');
+    } catch (err) {
+      if (!silent) {
+        showToast(
+          isFirestoreOfflineError(err)
+            ? 'Offline — showing saved data. Tap Sync once online.'
+            : 'Could not sync. Check your connection.',
+        );
+      }
     } finally {
       setSyncing(false);
     }
@@ -467,8 +479,15 @@ function BillingApp() {
       if (Date.now() - lastSyncRef.current < 20000) return;
       void handleManualSync(true);
     };
+    const onOnline = () => {
+      void handleManualSync(true);
+    };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
   }, [user, handleManualSync]);
 
   useEffect(() => {
@@ -556,9 +575,15 @@ function BillingApp() {
           goScreen(snap.profile.name ? 'home' : 'profileForm', { replace: true });
         }
       } catch (err) {
-        console.error(err);
-        if (!cachedSnap) {
-          showToast('Could not load your saved data. Try reloading.');
+        if (isFirestoreOfflineError(err)) {
+          if (!cachedSnap) {
+            showToast('Cloud sync is temporarily offline. Showing local view until reconnected.');
+          }
+        } else {
+          console.error(err);
+          if (!cachedSnap) {
+            showToast('Could not load your saved data. Try reloading.');
+          }
         }
       } finally {
         setLoadingData(false);
@@ -667,6 +692,21 @@ function BillingApp() {
     setActiveBill(next);
     setActiveBillKey((k) => k + 1);
     goScreen('bill');
+  };
+
+  const handleApplyScannedBill = (
+    mode: 'sale' | 'purchase',
+    scanned: ScannedBillData,
+    attachPic: string,
+  ) => {
+    const next = buildBillRecordFromScan(scanned, mode, data.settings, data.sales, attachPic);
+    setBillMode(mode);
+    activeBillRef.current = next;
+    setActiveBill(next);
+    setActiveBillKey((k) => k + 1);
+    setScanModal((m) => ({ ...m, open: false }));
+    goScreen('bill');
+    showToast(`Detected ${mode} bill — review and save`);
   };
 
   const downloadSaleFromList = async (sale: BillRecord) => {
@@ -1249,6 +1289,7 @@ function BillingApp() {
           onOpenProfile={() => goScreen('profileView')}
           onOpenFirms={() => goScreen('firms')}
           onNewSale={() => openSaleEditor()}
+          onScanBill={() => setScanModal({ open: true, defaultMode: 'auto' })}
           onEditSale={(s) => openSaleEditor(s)}
           onDownloadSale={(s) => void downloadSaleFromList(s)}
           onShareSale={(s) => void shareSaleFromList(s)}
@@ -1360,6 +1401,7 @@ function BillingApp() {
             setSupplierReturnTo('bill');
             goScreen('supplierForm');
           }}
+          onScanBill={() => setScanModal({ open: true, defaultMode: billMode })}
           onBack={() => goBack(billMode === 'purchase' ? 'purchaseList' : 'home')}
           onToast={showToast}
         />
@@ -1459,6 +1501,7 @@ function BillingApp() {
           purchases={data.purchases}
           suppliers={data.suppliers}
           onAddPurchase={() => openPurchaseEditor()}
+          onScanBill={() => setScanModal({ open: true, defaultMode: 'purchase' })}
           onEditPurchase={(b) => openPurchaseEditor(b)}
           onDeletePurchase={async (id) => {
             await handleDeletePurchases([id]);
@@ -1549,6 +1592,16 @@ function BillingApp() {
           onRestore={handleRestoreBackup}
           onBack={() => goBack('home', 'menu')}
           onToast={showToast}
+        />
+      )}
+
+      {scanModal.open && (
+        <ScanBillModal
+          defaultMode={scanModal.defaultMode}
+          businessName={data.profile.name}
+          businessGstin={data.profile.gstin}
+          onApply={handleApplyScannedBill}
+          onClose={() => setScanModal((m) => ({ ...m, open: false }))}
         />
       )}
 

@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   BASE_PAYMENT_TYPES,
@@ -29,6 +29,7 @@ interface BillEditorViewProps {
   onQuickSaveProduct: (item: Partial<ProductItem> & { name: string }) => Promise<void>;
   onOpenPartyEditor: (existing: Customer | null, presetName: string, presetPhone: string) => void;
   onOpenSupplierEditor: (presetName: string, presetPhone: string) => void;
+  onScanBill?: () => void;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
@@ -48,6 +49,7 @@ export function BillEditorView(props: BillEditorViewProps) {
     onQuickSaveProduct,
     onOpenPartyEditor,
     onOpenSupplierEditor,
+    onScanBill,
     onBack,
     onToast,
   } = props;
@@ -251,8 +253,19 @@ export function BillEditorView(props: BillEditorViewProps) {
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-xl font-bold flex-1">{isPurchase ? 'Purchase' : 'Sale'}</h2>
-        <div className="flex gap-1 bg-[var(--card)] p-1 rounded-full border border-[var(--line)]">
+        <h2 className="text-xl font-bold flex-1 truncate">{isPurchase ? 'Purchase' : 'Sale'}</h2>
+        {onScanBill && (
+          <button
+            type="button"
+            onClick={onScanBill}
+            aria-label="Scan bill with AI"
+            className="px-3 py-2 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer flex items-center gap-1 shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[var(--acc)]" />
+            Scan
+          </button>
+        )}
+        <div className="flex gap-1 bg-[var(--card)] p-1 rounded-full border border-[var(--line)] shrink-0">
           <button
             type="button"
             onClick={() => setBill((b) => ({ ...b, cash: false, rc: false, rv: '' }))}

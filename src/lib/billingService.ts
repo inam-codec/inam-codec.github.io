@@ -31,7 +31,13 @@ import {
   type ProductItem,
   type Supplier,
 } from '../types/billing';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  FirestoreOfflineError,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from './firebase';
 import { N, safeId, sanitizeId, truncStr } from './format';
 
 const LIST_LIMIT = 500;
@@ -91,6 +97,9 @@ export async function loadFirms(uid: string): Promise<FirmSummary[]> {
         return (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0);
       });
   } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      throw new FirestoreOfflineError();
+    }
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -224,6 +233,7 @@ export async function ensureUserAccount(user: User): Promise<void> {
       }
     }
   } catch (err) {
+    if (isFirestoreOfflineError(err)) return;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -323,11 +333,17 @@ export async function loadAllBillingData(
   uid: string,
   firmId: string = DEFAULT_FIRM_ID,
 ): Promise<BillingSnapshot> {
+  let offlineErrorCount = 0;
+
   const readDoc = async (col: string, id: string) => {
     const path = firmPath(uid, firmId, col, id);
     try {
       return await getDoc(firmDocRef(uid, firmId, col, id));
     } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        offlineErrorCount += 1;
+        return null;
+      }
       handleFirestoreError(err, OperationType.GET, path);
     }
   };
@@ -338,6 +354,10 @@ export async function loadAllBillingData(
       const q = query(firmColRef(uid, firmId, col), where('ownerId', '==', uid), limit(LIST_LIMIT));
       return await getDocs(q);
     } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        offlineErrorCount += 1;
+        return null;
+      }
       handleFirestoreError(err, OperationType.LIST, path);
     }
   };
@@ -365,6 +385,22 @@ export async function loadAllBillingData(
     readList('sales'),
     readList('purchases'),
   ]);
+
+  if (
+    offlineErrorCount > 0 ||
+    !profileSnap ||
+    !settingsSnap ||
+    !bankSnap ||
+    !paymentsSnap ||
+    !pnlSnap ||
+    !custSnap ||
+    !supSnap ||
+    !itemSnap ||
+    !saleSnap ||
+    !purSnap
+  ) {
+    throw new FirestoreOfflineError();
+  }
 
   const profileData = profileSnap.exists() ? (profileSnap.data() as Record<string, unknown>) : null;
   const profile: BusinessProfile = profileData

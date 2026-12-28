@@ -7,6 +7,7 @@ import {
   MoreVertical,
   RefreshCw,
   Share2,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -32,6 +33,7 @@ interface HomeViewProps {
   onOpenProfile: () => void;
   onOpenFirms: () => void;
   onNewSale: () => void;
+  onScanBill?: () => void;
   onEditSale: (s: BillRecord) => void;
   onDownloadSale: (s: BillRecord) => void;
   onShareSale: (s: BillRecord) => void;
@@ -63,6 +65,7 @@ export function HomeView(props: HomeViewProps) {
     onOpenProfile,
     onOpenFirms,
     onNewSale,
+    onScanBill,
     onEditSale,
     onDownloadSale,
     onShareSale,
@@ -607,13 +610,25 @@ export function HomeView(props: HomeViewProps) {
       <div className="no-print fixed left-0 right-0 bottom-0 pb-4 pt-2 px-3 z-20 pointer-events-none">
         <div className="max-w-[480px] mx-auto flex flex-col items-center gap-2.5">
           {homeTab === 'tx' && (
-            <button
-              type="button"
-              onClick={onNewSale}
-              className="pointer-events-auto px-6 py-3 rounded-full bg-[var(--acc)] text-[var(--on)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer"
-            >
-              + New sale
-            </button>
+            <div className="pointer-events-auto flex items-center gap-2">
+              {onScanBill && (
+                <button
+                  type="button"
+                  onClick={onScanBill}
+                  className="px-5 py-3 rounded-full bg-[var(--ink)] text-[var(--bg)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Scan bill
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onNewSale}
+                className="px-6 py-3 rounded-full bg-[var(--acc)] text-[var(--on)] font-bold text-sm shadow-lg active:scale-95 transition cursor-pointer"
+              >
+                + New sale
+              </button>
+            </div>
           )}
           {homeTab === 'parties' && !partySelectMode && (
             <button
