@@ -108,6 +108,7 @@ interface NavHistoryState {
   screen: ScreenId;
   homeTab: HomeTab;
   sheetOpen?: boolean;
+  exitGuard?: boolean;
 }
 
 const EMPTY_SNAPSHOT: BillingSnapshot = {
@@ -142,12 +143,13 @@ function BillingApp() {
   const [sheet, setSheet] = useState<{ title: string; actions: SheetAction[] } | null>(null);
 
   // Navigation history refs so popstate and rapid actions never see stale values
-  const navDepthRef = useRef(0);
+  const navDepthRef = useRef(1);
   const screenRef = useRef<ScreenId>('home');
   const homeTabRef = useRef<HomeTab>('tx');
   const sheetRef = useRef<{ title: string; actions: SheetAction[] } | null>(null);
   const activeBillRef = useRef<BillRecord | null>(null);
   const previewSaleRef = useRef<BillRecord | null>(null);
+  const lastBackPressRef = useRef<number>(0);
 
   // Navigation context state
   const [billMode, setBillMode] = useState<'sale' | 'purchase'>('sale');
@@ -180,6 +182,7 @@ function BillingApp() {
   }, []);
 
   const openSheet = useCallback((next: { title: string; actions: SheetAction[] }) => {
+    lastBackPressRef.current = 0;
     const wasOpen = sheetRef.current !== null;
     sheetRef.current = next;
     setSheet(next);
@@ -187,7 +190,7 @@ function BillingApp() {
     if (!wasOpen && !cur?.sheetOpen) {
       const curDepth =
         cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
-      const nextDepth = curDepth + 1;
+      const nextDepth = Math.max(1, curDepth) + 1;
       const entry: NavHistoryState = {
         __xotific: true,
         depth: nextDepth,
@@ -202,6 +205,7 @@ function BillingApp() {
 
   const closeSheet = useCallback(() => {
     if (!sheetRef.current) return;
+    lastBackPressRef.current = 0;
     sheetRef.current = null;
     setSheet(null);
     const cur = window.history.state as Partial<NavHistoryState> | null;
@@ -211,6 +215,7 @@ function BillingApp() {
   }, []);
 
   const goScreen = useCallback((s: ScreenId, opts?: { replace?: boolean; homeTab?: HomeTab }) => {
+    lastBackPressRef.current = 0;
     const cur = window.history.state as Partial<NavHistoryState> | null;
     const wasSheetOpen = Boolean(cur?.__xotific && cur.sheetOpen);
     sheetRef.current = null;
@@ -227,17 +232,18 @@ function BillingApp() {
     if (!samePlace) {
       const curDepth =
         cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
-      if (opts?.replace || wasSheetOpen) {
+      if ((opts?.replace && curDepth >= 1) || wasSheetOpen) {
+        const safeDepth = Math.max(1, curDepth);
         const entry: NavHistoryState = {
           __xotific: true,
-          depth: curDepth,
+          depth: safeDepth,
           screen: s,
           homeTab: nextTab,
         };
         window.history.replaceState(entry, '', window.location.href);
-        navDepthRef.current = curDepth;
+        navDepthRef.current = safeDepth;
       } else {
-        const nextDepth = curDepth + 1;
+        const nextDepth = Math.max(0, curDepth) + 1;
         const entry: NavHistoryState = {
           __xotific: true,
           depth: nextDepth,
@@ -254,6 +260,7 @@ function BillingApp() {
 
   const changeHomeTab = useCallback((tab: HomeTab) => {
     if (tab === homeTabRef.current && screenRef.current === 'home') return;
+    lastBackPressRef.current = 0;
     homeTabRef.current = tab;
     setHomeTab(tab);
     if (screenRef.current !== 'home') return;
@@ -261,7 +268,7 @@ function BillingApp() {
     const cur = window.history.state as Partial<NavHistoryState> | null;
     const curDepth =
       cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
-    const nextDepth = curDepth + 1;
+    const nextDepth = Math.max(1, curDepth) + 1;
     const entry: NavHistoryState = {
       __xotific: true,
       depth: nextDepth,
@@ -279,7 +286,7 @@ function BillingApp() {
         return;
       }
       const cur = window.history.state as Partial<NavHistoryState> | null;
-      if (cur?.__xotific && typeof cur.depth === 'number' && cur.depth > 0) {
+      if (cur?.__xotific && typeof cur.depth === 'number' && cur.depth > 1) {
         window.history.back();
         return;
       }
@@ -288,40 +295,100 @@ function BillingApp() {
     [closeSheet, goScreen],
   );
 
-  // Anchor history stack on mount and handle phone back button / swipe-back gestures.
+  // Anchor exit-guard at depth 0, active screen at depth >= 1, and handle
+  // back button / swipe-back with double-back-to-exit at the root screen.
   useEffect(() => {
     const existing = window.history.state as Partial<NavHistoryState> | null;
     if (!existing || !existing.__xotific) {
-      const initial: NavHistoryState = {
+      const guard: NavHistoryState = {
         __xotific: true,
         depth: 0,
         screen: 'home',
         homeTab: 'tx',
+        exitGuard: true,
       };
-      window.history.replaceState(initial, '', window.location.href);
-      navDepthRef.current = 0;
+      const root: NavHistoryState = {
+        __xotific: true,
+        depth: 1,
+        screen: 'home',
+        homeTab: 'tx',
+      };
+      window.history.replaceState(guard, '', window.location.href);
+      window.history.pushState(root, '', window.location.href);
+      navDepthRef.current = 1;
+    } else if (existing.exitGuard || existing.depth === 0) {
+      const root: NavHistoryState = {
+        __xotific: true,
+        depth: 1,
+        screen: 'home',
+        homeTab: 'tx',
+      };
+      window.history.pushState(root, '', window.location.href);
+      navDepthRef.current = 1;
     } else {
-      navDepthRef.current = typeof existing.depth === 'number' ? existing.depth : 0;
+      navDepthRef.current = typeof existing.depth === 'number' ? existing.depth : 1;
     }
 
     const onPopState = (e: PopStateEvent) => {
       const state = e.state as Partial<NavHistoryState> | null;
 
       if (sheetRef.current) {
+        lastBackPressRef.current = 0;
         sheetRef.current = null;
         setSheet(null);
       }
 
-      if (!state || !state.__xotific) {
+      if (state?.__xotific && (state.exitGuard || state.depth === 0)) {
+        const now = Date.now();
+        if (now - lastBackPressRef.current < 2200) {
+          lastBackPressRef.current = 0;
+          window.history.back();
+          return;
+        }
+        lastBackPressRef.current = now;
+        showToast('Press back again to exit');
+        const root: NavHistoryState = {
+          __xotific: true,
+          depth: 1,
+          screen: 'home',
+          homeTab: 'tx',
+        };
+        window.history.pushState(root, '', window.location.href);
+        navDepthRef.current = 1;
         screenRef.current = 'home';
         homeTabRef.current = 'tx';
-        navDepthRef.current = 0;
         setScreen('home');
         setHomeTab('tx');
         return;
       }
 
-      navDepthRef.current = typeof state.depth === 'number' ? state.depth : 0;
+      lastBackPressRef.current = 0;
+
+      if (!state || !state.__xotific) {
+        const guard: NavHistoryState = {
+          __xotific: true,
+          depth: 0,
+          screen: 'home',
+          homeTab: 'tx',
+          exitGuard: true,
+        };
+        const root: NavHistoryState = {
+          __xotific: true,
+          depth: 1,
+          screen: 'home',
+          homeTab: 'tx',
+        };
+        window.history.replaceState(guard, '', window.location.href);
+        window.history.pushState(root, '', window.location.href);
+        navDepthRef.current = 1;
+        screenRef.current = 'home';
+        homeTabRef.current = 'tx';
+        setScreen('home');
+        setHomeTab('tx');
+        return;
+      }
+
+      navDepthRef.current = typeof state.depth === 'number' ? Math.max(1, state.depth) : 1;
 
       let nextScreen: ScreenId = state.screen || 'home';
       const nextTab: HomeTab = state.homeTab || 'tx';
@@ -351,7 +418,7 @@ function BillingApp() {
 
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [showToast]);
 
   const refreshData = useCallback(async (uid: string, firmId: string) => {
     const snap = await loadAllBillingData(uid, firmId);
