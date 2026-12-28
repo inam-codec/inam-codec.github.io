@@ -100,6 +100,16 @@ function writeStoredFirmId(uid: string, firmId: string): void {
   }
 }
 
+type HomeTab = 'tx' | 'parties' | 'menu';
+
+interface NavHistoryState {
+  __xotific: true;
+  depth: number;
+  screen: ScreenId;
+  homeTab: HomeTab;
+  sheetOpen?: boolean;
+}
+
 const EMPTY_SNAPSHOT: BillingSnapshot = {
   profile: EMPTY_PROFILE,
   settings: DEFAULT_SETTINGS,
@@ -126,10 +136,18 @@ function BillingApp() {
   const [activeFirmId, setActiveFirmId] = useState<string>(DEFAULT_FIRM_ID);
 
   const [screen, setScreen] = useState<ScreenId>('home');
-  const [homeTab, setHomeTab] = useState<'tx' | 'parties' | 'menu'>('tx');
+  const [homeTab, setHomeTab] = useState<HomeTab>('tx');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const [sheet, setSheet] = useState<{ title: string; actions: SheetAction[] } | null>(null);
+
+  // Navigation history refs so popstate and rapid actions never see stale values
+  const navDepthRef = useRef(0);
+  const screenRef = useRef<ScreenId>('home');
+  const homeTabRef = useRef<HomeTab>('tx');
+  const sheetRef = useRef<{ title: string; actions: SheetAction[] } | null>(null);
+  const activeBillRef = useRef<BillRecord | null>(null);
+  const previewSaleRef = useRef<BillRecord | null>(null);
 
   // Navigation context state
   const [billMode, setBillMode] = useState<'sale' | 'purchase'>('sale');
@@ -147,10 +165,192 @@ function BillingApp() {
   const [genMode, setGenMode] = useState<'pr' | 'pl'>('pl');
   const [gstName, setGstName] = useState<GstReportName>('GSTR-1');
 
+  useEffect(() => {
+    activeBillRef.current = activeBill;
+  }, [activeBill]);
+
+  useEffect(() => {
+    previewSaleRef.current = previewSale;
+  }, [previewSale]);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToastMsg(null), 3000);
+  }, []);
+
+  const openSheet = useCallback((next: { title: string; actions: SheetAction[] }) => {
+    const wasOpen = sheetRef.current !== null;
+    sheetRef.current = next;
+    setSheet(next);
+    const cur = window.history.state as Partial<NavHistoryState> | null;
+    if (!wasOpen && !cur?.sheetOpen) {
+      const curDepth =
+        cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
+      const nextDepth = curDepth + 1;
+      const entry: NavHistoryState = {
+        __xotific: true,
+        depth: nextDepth,
+        screen: screenRef.current,
+        homeTab: homeTabRef.current,
+        sheetOpen: true,
+      };
+      window.history.pushState(entry, '', window.location.href);
+      navDepthRef.current = nextDepth;
+    }
+  }, []);
+
+  const closeSheet = useCallback(() => {
+    if (!sheetRef.current) return;
+    sheetRef.current = null;
+    setSheet(null);
+    const cur = window.history.state as Partial<NavHistoryState> | null;
+    if (cur?.__xotific && cur.sheetOpen) {
+      window.history.back();
+    }
+  }, []);
+
+  const goScreen = useCallback((s: ScreenId, opts?: { replace?: boolean; homeTab?: HomeTab }) => {
+    const cur = window.history.state as Partial<NavHistoryState> | null;
+    const wasSheetOpen = Boolean(cur?.__xotific && cur.sheetOpen);
+    sheetRef.current = null;
+    setSheet(null);
+
+    const nextTab = opts?.homeTab ?? homeTabRef.current;
+    const samePlace = s === screenRef.current && nextTab === homeTabRef.current && !wasSheetOpen;
+
+    screenRef.current = s;
+    homeTabRef.current = nextTab;
+    setScreen(s);
+    if (opts?.homeTab) setHomeTab(opts.homeTab);
+
+    if (!samePlace) {
+      const curDepth =
+        cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
+      if (opts?.replace || wasSheetOpen) {
+        const entry: NavHistoryState = {
+          __xotific: true,
+          depth: curDepth,
+          screen: s,
+          homeTab: nextTab,
+        };
+        window.history.replaceState(entry, '', window.location.href);
+        navDepthRef.current = curDepth;
+      } else {
+        const nextDepth = curDepth + 1;
+        const entry: NavHistoryState = {
+          __xotific: true,
+          depth: nextDepth,
+          screen: s,
+          homeTab: nextTab,
+        };
+        window.history.pushState(entry, '', window.location.href);
+        navDepthRef.current = nextDepth;
+      }
+    }
+
+    window.scrollTo(0, 0);
+  }, []);
+
+  const changeHomeTab = useCallback((tab: HomeTab) => {
+    if (tab === homeTabRef.current && screenRef.current === 'home') return;
+    homeTabRef.current = tab;
+    setHomeTab(tab);
+    if (screenRef.current !== 'home') return;
+
+    const cur = window.history.state as Partial<NavHistoryState> | null;
+    const curDepth =
+      cur?.__xotific && typeof cur.depth === 'number' ? cur.depth : navDepthRef.current;
+    const nextDepth = curDepth + 1;
+    const entry: NavHistoryState = {
+      __xotific: true,
+      depth: nextDepth,
+      screen: 'home',
+      homeTab: tab,
+    };
+    window.history.pushState(entry, '', window.location.href);
+    navDepthRef.current = nextDepth;
+  }, []);
+
+  const goBack = useCallback(
+    (fallbackScreen: ScreenId = 'home', fallbackTab?: HomeTab) => {
+      if (sheetRef.current) {
+        closeSheet();
+        return;
+      }
+      const cur = window.history.state as Partial<NavHistoryState> | null;
+      if (cur?.__xotific && typeof cur.depth === 'number' && cur.depth > 0) {
+        window.history.back();
+        return;
+      }
+      goScreen(fallbackScreen, { replace: true, homeTab: fallbackTab });
+    },
+    [closeSheet, goScreen],
+  );
+
+  // Anchor history stack on mount and handle phone back button / swipe-back gestures.
+  useEffect(() => {
+    const existing = window.history.state as Partial<NavHistoryState> | null;
+    if (!existing || !existing.__xotific) {
+      const initial: NavHistoryState = {
+        __xotific: true,
+        depth: 0,
+        screen: 'home',
+        homeTab: 'tx',
+      };
+      window.history.replaceState(initial, '', window.location.href);
+      navDepthRef.current = 0;
+    } else {
+      navDepthRef.current = typeof existing.depth === 'number' ? existing.depth : 0;
+    }
+
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as Partial<NavHistoryState> | null;
+
+      if (sheetRef.current) {
+        sheetRef.current = null;
+        setSheet(null);
+      }
+
+      if (!state || !state.__xotific) {
+        screenRef.current = 'home';
+        homeTabRef.current = 'tx';
+        navDepthRef.current = 0;
+        setScreen('home');
+        setHomeTab('tx');
+        return;
+      }
+
+      navDepthRef.current = typeof state.depth === 'number' ? state.depth : 0;
+
+      let nextScreen: ScreenId = state.screen || 'home';
+      const nextTab: HomeTab = state.homeTab || 'tx';
+
+      if (nextScreen === 'bill' && !activeBillRef.current) {
+        nextScreen = 'home';
+        window.history.replaceState(
+          { __xotific: true, depth: navDepthRef.current, screen: 'home', homeTab: nextTab },
+          '',
+          window.location.href,
+        );
+      } else if (nextScreen === 'inv' && !previewSaleRef.current) {
+        nextScreen = 'home';
+        window.history.replaceState(
+          { __xotific: true, depth: navDepthRef.current, screen: 'home', homeTab: nextTab },
+          '',
+          window.location.href,
+        );
+      }
+
+      screenRef.current = nextScreen;
+      homeTabRef.current = nextTab;
+      setScreen(nextScreen);
+      setHomeTab(nextTab);
+      window.scrollTo(0, 0);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const refreshData = useCallback(async (uid: string, firmId: string) => {
@@ -210,7 +410,7 @@ function BillingApp() {
         setData(EMPTY_SNAPSHOT);
         setFirms([]);
         setActiveFirmId(DEFAULT_FIRM_ID);
-        setScreen('home');
+        goScreen('home', { replace: true, homeTab: 'tx' });
         return;
       }
 
@@ -229,7 +429,7 @@ function BillingApp() {
         setData(cachedSnap);
         applyTheme(cachedSnap.settings.dark);
         cacheReadyRef.current = true;
-        setScreen(cachedSnap.profile.name ? 'home' : 'profileForm');
+        goScreen(cachedSnap.profile.name ? 'home' : 'profileForm', { replace: true });
         setLoadingData(false);
         setSyncing(true);
       } else {
@@ -283,7 +483,7 @@ function BillingApp() {
         writeCachedSnapshot(u.uid, resolvedFirmId, snap);
 
         if (!cachedSnap) {
-          setScreen(snap.profile.name ? 'home' : 'profileForm');
+          goScreen(snap.profile.name ? 'home' : 'profileForm', { replace: true });
         }
       } catch (err) {
         console.error(err);
@@ -296,7 +496,7 @@ function BillingApp() {
       }
     });
     return unsub;
-  }, [showToast]);
+  }, [showToast, goScreen]);
 
   useEffect(() => {
     void getRedirectResult(auth).catch((err) => {
@@ -347,15 +547,8 @@ function BillingApp() {
     if (user) clearUserCache(user.uid);
     cacheReadyRef.current = false;
     await signOut(auth);
-    setScreen('home');
-    setHomeTab('tx');
+    goScreen('home', { replace: true, homeTab: 'tx' });
     showToast('Signed out');
-  };
-
-  const goScreen = (s: ScreenId) => {
-    setSheet(null);
-    setScreen(s);
-    window.scrollTo(0, 0);
   };
 
   const createBlankBill = (isPurchase: boolean): BillRecord => {
@@ -389,15 +582,19 @@ function BillingApp() {
   };
 
   const openSaleEditor = (s?: BillRecord) => {
+    const next = s ? structuredClone(s) : createBlankBill(false);
     setBillMode('sale');
-    setActiveBill(s ? structuredClone(s) : createBlankBill(false));
+    activeBillRef.current = next;
+    setActiveBill(next);
     setActiveBillKey((k) => k + 1);
     goScreen('bill');
   };
 
   const openPurchaseEditor = (b?: BillRecord) => {
+    const next = b ? structuredClone(b) : createBlankBill(true);
     setBillMode('purchase');
-    setActiveBill(b ? structuredClone(b) : createBlankBill(true));
+    activeBillRef.current = next;
+    setActiveBill(next);
     setActiveBillKey((k) => k + 1);
     goScreen('bill');
   };
@@ -413,7 +610,7 @@ function BillingApp() {
       '#0b6e5f',
     );
     const save = (type: 'png' | 'pdf') => {
-      setSheet(null);
+      closeSheet();
       if (type === 'pdf') {
         const filename = `Invoice-${sale.no}.pdf`;
         downloadBlob(filename, canvasToPdfBlob(offscreen));
@@ -428,7 +625,7 @@ function BillingApp() {
         showToast(`Downloaded ${filename}`);
       }
     };
-    setSheet({
+    openSheet({
       title: 'Download invoice',
       actions: [
         { label: 'Download as PDF', onClick: () => save('pdf') },
@@ -436,6 +633,7 @@ function BillingApp() {
         {
           label: 'Preview invoice',
           onClick: () => {
+            previewSaleRef.current = sale;
             setPreviewSale(sale);
             goScreen('inv');
           },
@@ -455,7 +653,7 @@ function BillingApp() {
       '#0b6e5f',
     );
     const send = async (type: 'png' | 'pdf') => {
-      setSheet(null);
+      closeSheet();
       if (type === 'pdf') {
         await shareOrDownload(canvasToPdfBlob(offscreen), `Invoice-${sale.no}.pdf`, showToast);
       } else {
@@ -466,7 +664,7 @@ function BillingApp() {
         await shareOrDownload(blob, `Invoice-${sale.no}.png`, showToast);
       }
     };
-    setSheet({
+    openSheet({
       title: 'Share invoice',
       actions: [
         { label: 'Share as image', onClick: () => send('png') },
@@ -476,13 +674,14 @@ function BillingApp() {
   };
 
   const openSaleMoreSheet = (sale: BillRecord) => {
-    setSheet({
+    openSheet({
       title: `${sale.cust} • ${sale.pre}${sale.no}`,
       actions: [
         { label: 'Edit', onClick: () => openSaleEditor(sale) },
         {
           label: 'Preview invoice',
           onClick: () => {
+            previewSaleRef.current = sale;
             setPreviewSale(sale);
             goScreen('inv');
           },
@@ -495,7 +694,7 @@ function BillingApp() {
             if (!user) return;
             await deleteSale(user.uid, sale.id, activeFirmId);
             setData((d) => ({ ...d, sales: d.sales.filter((x) => x.id !== sale.id) }));
-            setSheet(null);
+            closeSheet();
             showToast('Sale deleted');
           },
         },
@@ -511,8 +710,7 @@ function BillingApp() {
       const idx = prev.findIndex((f) => f.id === summary.id);
       return idx < 0 ? [...prev, summary] : prev.map((f, i) => (i === idx ? summary : f));
     });
-    setHomeTab('tx');
-    goScreen('home');
+    goScreen('home', { replace: true, homeTab: 'tx' });
   };
 
   const handleSwitchFirm = async (firmId: string) => {
@@ -523,11 +721,12 @@ function BillingApp() {
       writeStoredFirmId(user.uid, firmId);
       setData(cachedSnap);
       applyTheme(cachedSnap.settings.dark);
+      activeBillRef.current = null;
+      previewSaleRef.current = null;
       setActiveBill(null);
       setPreviewSale(null);
       setEditingCustomer(null);
-      setHomeTab('tx');
-      goScreen(cachedSnap.profile.name ? 'home' : 'profileForm');
+      goScreen(cachedSnap.profile.name ? 'home' : 'profileForm', { replace: true, homeTab: 'tx' });
       showToast(`Switched to ${cachedSnap.profile.name || 'firm'}`);
       setSyncing(true);
       try {
@@ -545,11 +744,12 @@ function BillingApp() {
       const snap = await refreshData(user.uid, firmId);
       setActiveFirmId(firmId);
       writeStoredFirmId(user.uid, firmId);
+      activeBillRef.current = null;
+      previewSaleRef.current = null;
       setActiveBill(null);
       setPreviewSale(null);
       setEditingCustomer(null);
-      setHomeTab('tx');
-      goScreen(snap.profile.name ? 'home' : 'profileForm');
+      goScreen(snap.profile.name ? 'home' : 'profileForm', { replace: true, homeTab: 'tx' });
       showToast(`Switched to ${snap.profile.name || 'firm'}`);
     } catch {
       showToast('Could not switch firm. Check your connection.');
@@ -564,6 +764,8 @@ function BillingApp() {
     setFirms((prev) => [...prev, summary]);
     setActiveFirmId(summary.id);
     writeStoredFirmId(user.uid, summary.id);
+    activeBillRef.current = null;
+    previewSaleRef.current = null;
     setActiveBill(null);
     setPreviewSale(null);
     setEditingCustomer(null);
@@ -583,8 +785,7 @@ function BillingApp() {
     writeCachedSnapshot(user.uid, summary.id, freshSnap);
     applyTheme(freshSnap.settings.dark);
     lastSyncRef.current = Date.now();
-    setHomeTab('tx');
-    goScreen('home');
+    goScreen('home', { replace: true, homeTab: 'tx' });
   };
 
   const handleDeleteFirm = async (firmId: string) => {
@@ -605,8 +806,7 @@ function BillingApp() {
           applyTheme(fallbackCached.settings.dark);
         }
         await refreshData(user.uid, fallbackId);
-        setHomeTab('tx');
-        goScreen('home');
+        goScreen('home', { replace: true, homeTab: 'tx' });
       }
     } catch {
       showToast('Could not delete firm. Check your connection.');
@@ -710,11 +910,14 @@ function BillingApp() {
       }
       showToast('Sale saved');
       if (addMore) {
-        setActiveBill(createBlankBill(false));
+        const blank = createBlankBill(false);
+        activeBillRef.current = blank;
+        setActiveBill(blank);
         setActiveBillKey((k) => k + 1);
       } else {
+        previewSaleRef.current = savedBill;
         setPreviewSale(savedBill);
-        goScreen('inv');
+        goScreen('inv', { replace: true });
       }
     } else {
       const exists = data.purchases.some((p) => p.id === bill.id);
@@ -757,10 +960,12 @@ function BillingApp() {
       }
       showToast('Purchase saved');
       if (addMore) {
-        setActiveBill(createBlankBill(true));
+        const blank = createBlankBill(true);
+        activeBillRef.current = blank;
+        setActiveBill(blank);
         setActiveBillKey((k) => k + 1);
       } else {
-        goScreen('purchaseList');
+        goBack('purchaseList');
       }
     }
   };
@@ -777,17 +982,18 @@ function BillingApp() {
     showToast('Customer saved');
     if (addMore) return;
     if (partyReturnTo === 'bill' && activeBill) {
-      setActiveBill({
+      const updated = {
         ...activeBill,
         cust: saved.name,
         cph: saved.phone || activeBill.cph,
         ship: saved.ship || saved.addr || activeBill.ship,
-      });
+      };
+      activeBillRef.current = updated;
+      setActiveBill(updated);
       setActiveBillKey((k) => k + 1);
-      goScreen('bill');
+      goBack('bill');
     } else {
-      setHomeTab('parties');
-      goScreen('home');
+      goBack('home', 'parties');
     }
   };
 
@@ -797,16 +1003,18 @@ function BillingApp() {
     setData((d) => ({ ...d, suppliers: [...d.suppliers, saved] }));
     showToast('Party saved');
     if (supplierReturnTo === 'bill' && activeBill) {
-      setActiveBill({
+      const updated = {
         ...activeBill,
         cust: saved.name,
         cph: saved.phone || activeBill.cph,
         gstin: saved.gstin || activeBill.gstin,
-      });
+      };
+      activeBillRef.current = updated;
+      setActiveBill(updated);
       setActiveBillKey((k) => k + 1);
-      goScreen('bill');
+      goBack('bill');
     } else {
-      goScreen('purchaseList');
+      goBack('purchaseList');
     }
   };
 
@@ -852,7 +1060,7 @@ function BillingApp() {
             : f,
         ),
       );
-      goScreen('home');
+      goScreen('home', { replace: true });
       showToast('All your data is restored');
     } catch {
       showToast('Restore stopped partway. Try again.');
@@ -925,7 +1133,7 @@ function BillingApp() {
           firmsCount={firms.length}
           syncing={syncing}
           onSync={() => void handleManualSync(false)}
-          onSetHomeTab={setHomeTab}
+          onSetHomeTab={changeHomeTab}
           onOpenProfile={() => goScreen('profileView')}
           onOpenFirms={() => goScreen('firms')}
           onNewSale={() => openSaleEditor()}
@@ -974,7 +1182,7 @@ function BillingApp() {
           onAddFirm={() => goScreen('newFirmForm')}
           onEditActiveFirm={() => goScreen('profileForm')}
           onDeleteFirm={handleDeleteFirm}
-          onBack={() => goScreen('home')}
+          onBack={() => goBack('home')}
         />
       )}
 
@@ -986,8 +1194,8 @@ function BillingApp() {
           user={user}
           onSave={handleSaveProfile}
           onEdit={() => goScreen('profileForm')}
-          onCancel={() => goScreen('profileView')}
-          onBackHome={() => goScreen('home')}
+          onCancel={() => goBack('profileView')}
+          onBackHome={() => goBack('home')}
           onSignOut={handleSignOut}
           onDownloadBackup={handleDownloadFullBackup}
           onRestoreFile={(f) => void handleRestoreFromProfile(f)}
@@ -1004,8 +1212,8 @@ function BillingApp() {
           user={user}
           onSave={handleCreateFirm}
           onEdit={() => undefined}
-          onCancel={() => goScreen('firms')}
-          onBackHome={() => goScreen('firms')}
+          onCancel={() => goBack('firms')}
+          onBackHome={() => goBack('firms')}
           onSignOut={handleSignOut}
           onDownloadBackup={handleDownloadFullBackup}
           onRestoreFile={(f) => void handleRestoreFromProfile(f)}
@@ -1038,7 +1246,7 @@ function BillingApp() {
             setSupplierReturnTo('bill');
             goScreen('supplierForm');
           }}
-          onBack={() => goScreen(billMode === 'purchase' ? 'purchaseList' : 'home')}
+          onBack={() => goBack(billMode === 'purchase' ? 'purchaseList' : 'home')}
           onToast={showToast}
         />
       )}
@@ -1051,9 +1259,9 @@ function BillingApp() {
           bank={data.bank}
           onSaveBank={handleSaveBank}
           onEdit={() => openSaleEditor(previewSale)}
-          onClose={() => goScreen('home')}
-          onOpenSheet={(title, actions) => setSheet({ title, actions })}
-          onCloseSheet={() => setSheet(null)}
+          onClose={() => goBack('home')}
+          onOpenSheet={(title, actions) => openSheet({ title, actions })}
+          onCloseSheet={closeSheet}
           onToast={showToast}
         />
       )}
@@ -1066,13 +1274,12 @@ function BillingApp() {
           allCustomers={data.customers}
           hideSaveNew={partyReturnTo === 'bill'}
           onSave={handleSaveCustomer}
-          onBack={() => {
-            if (partyReturnTo === 'bill') goScreen('bill');
-            else {
-              setHomeTab('parties');
-              goScreen('home');
-            }
-          }}
+          onBack={() =>
+            goBack(
+              partyReturnTo === 'bill' ? 'bill' : 'home',
+              partyReturnTo === 'bill' ? undefined : 'parties',
+            )
+          }
           onToast={showToast}
         />
       )}
@@ -1083,7 +1290,7 @@ function BillingApp() {
           presetPhone={partyPreset.phone}
           allSuppliers={data.suppliers}
           onSave={handleSaveSupplier}
-          onBack={() => goScreen(supplierReturnTo)}
+          onBack={() => goBack(supplierReturnTo)}
           onToast={showToast}
         />
       )}
@@ -1094,10 +1301,7 @@ function BillingApp() {
           customers={data.customers}
           sales={data.sales}
           initialParty={statementParty}
-          onBack={() => {
-            setHomeTab('parties');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'parties')}
           onToast={showToast}
         />
       )}
@@ -1107,10 +1311,7 @@ function BillingApp() {
           profile={data.profile}
           sales={data.sales}
           onEditSale={(s) => openSaleEditor(s)}
-          onBack={() => {
-            setHomeTab('tx');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'tx')}
           onToast={showToast}
         />
       )}
@@ -1132,10 +1333,7 @@ function BillingApp() {
             setSupplierReturnTo('purchaseList');
             goScreen('supplierForm');
           }}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1149,10 +1347,7 @@ function BillingApp() {
           pnl={data.pnl}
           onSavePnl={handleSavePnl}
           onEditPurchase={(b) => openPurchaseEditor(b)}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1165,10 +1360,7 @@ function BillingApp() {
           purchases={data.purchases}
           customers={data.customers}
           suppliers={data.suppliers}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1186,10 +1378,7 @@ function BillingApp() {
               items: d.items.map((p) => (p.id === saved.id ? saved : p)),
             }));
           }}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1204,10 +1393,7 @@ function BillingApp() {
           onOpenProfile={() => goScreen('profileView')}
           onOpenFirms={() => goScreen('firms')}
           onSignOut={handleSignOut}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1216,10 +1402,7 @@ function BillingApp() {
         <BackupView
           snapshot={data}
           onRestore={handleRestoreBackup}
-          onBack={() => {
-            setHomeTab('menu');
-            goScreen('home');
-          }}
+          onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />
       )}
@@ -1228,7 +1411,7 @@ function BillingApp() {
         <SheetModal
           title={sheet.title}
           actions={sheet.actions}
-          onClose={() => setSheet(null)}
+          onClose={closeSheet}
         />
       )}
 

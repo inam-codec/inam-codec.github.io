@@ -133,21 +133,41 @@ jobs:
           const path = require("path");
           const sha256 = process.env.APK_SHA256;
           if (!sha256) throw new Error("Missing APK_SHA256");
+          const target = "dist/.well-known/assetlinks.json";
+          const fingerprints = [];
+          try {
+            if (fs.existsSync("public/.well-known/assetlinks.json")) {
+              const existing = JSON.parse(fs.readFileSync("public/.well-known/assetlinks.json", "utf8"));
+              for (const entry of Array.isArray(existing) ? existing : []) {
+                if (entry?.target?.package_name === "com.xotific.billing") {
+                  for (const fp of entry.target.sha256_cert_fingerprints || []) {
+                    if (typeof fp === "string" && fp && !fingerprints.includes(fp)) {
+                      fingerprints.push(fp);
+                    }
+                  }
+                }
+              }
+            }
+          } catch (err) {
+            console.warn("Could not read existing assetlinks.json:", err.message);
+          }
+          if (!fingerprints.includes(sha256)) {
+            fingerprints.unshift(sha256);
+          }
           const assetlinks = [
             {
               relation: ["delegate_permission/common.handle_all_urls"],
               target: {
                 namespace: "android_app",
                 package_name: "com.xotific.billing",
-                sha256_cert_fingerprints: [sha256],
+                sha256_cert_fingerprints: fingerprints,
               },
             },
           ];
-          const target = "dist/.well-known/assetlinks.json";
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, JSON.stringify(assetlinks, null, 2) + "\n", "utf8");
           fs.writeFileSync("dist/.nojekyll", "", "utf8");
-          console.log("Wrote dist/.well-known/assetlinks.json with SHA-256:", sha256);
+          console.log("Wrote dist/.well-known/assetlinks.json with SHA-256s:", fingerprints.join(", "));
           '
 
       - name: Setup GitHub Pages
