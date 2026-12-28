@@ -220,9 +220,35 @@ function sanitizeScannedBill(raw: Record<string, unknown>, modeHint: string) {
   };
 }
 
+const DEFAULT_ALLOWED_ORIGINS = ['https://inam-codec.github.io'];
+const ALLOWED_ORIGINS = new Set(
+  [
+    ...DEFAULT_ALLOWED_ORIGINS,
+    ...(process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  ],
+);
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+
+  app.use('/api/scan-bill', (req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(origin && ALLOWED_ORIGINS.has(origin) ? 204 : 403);
+      return;
+    }
+    next();
+  });
 
   app.post('/api/scan-bill', async (req: Request, res: Response) => {
     try {

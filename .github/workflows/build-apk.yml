@@ -122,6 +122,8 @@ jobs:
           echo "APK SHA-256: $SHA256"
 
       - name: Install web dependencies & build app
+        env:
+          VITE_SCAN_API_URL: ${{ vars.VITE_SCAN_API_URL || secrets.VITE_SCAN_API_URL }}
         run: |
           npm install --legacy-peer-deps
           npm run build

@@ -263,7 +263,8 @@ export async function scanBillWithAI(params: {
   businessName?: string;
   businessGstin?: string;
 }): Promise<ScannedBillData> {
-  const endpoint = `${import.meta.env.VITE_SCAN_API_URL || ''}/api/scan-bill`;
+  const baseUrl = String(import.meta.env.VITE_SCAN_API_URL || '').trim().replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/api/scan-bill`;
   let res: Response;
   try {
     res = await fetch(endpoint, {
