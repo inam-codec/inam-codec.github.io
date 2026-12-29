@@ -457,7 +457,8 @@ export function BillEditorView(props: BillEditorViewProps) {
                 <span>{M(x.total)}</span>
               </div>
               <div className="text-xs text-[var(--mut)] mt-0.5">
-                {qtyText(x)} × {x.base.toFixed(2)} = {M(x.sub)}
+                {qtyText(x)} × {x.base.toFixed(2)} = {M(x.sub)} · Incl. tax/unit:{' '}
+                {M(R(x.base * (1 + (TAX[x.tx]?.[1] ?? 0) / 100)))}
               </div>
               <div className="text-xs text-[var(--mut)]">
                 Discount {x.dp}%: {M(x.da)} · {TAX[x.tx]?.[0] || 'None'}: {M(x.ta)}

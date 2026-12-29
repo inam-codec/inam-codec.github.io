@@ -115,12 +115,13 @@ export async function renderSaleInvoiceCanvas(
   }
   y = Math.max(ly, y + 100) + 10;
 
-  const col = [50, 90, 330, 500, 570, 690, 820, 950];
-  const widths = [30, 230, 110, 80, 100, 110, 125, 120];
-  const row = (v: Array<string | number>, yy: number, o: { c?: string; b?: boolean } = {}) => {
+  const col = [48, 80, 282, 442, 530, 624, 732, 848, 952];
+  const widths = [26, 195, 78, 76, 82, 88, 102, 110, 98];
+  const row = (v: Array<string | number>, yy: number, o: { c?: string; b?: boolean; s?: number } = {}) => {
     v.forEach((t, i) =>
-      T(String(t), col[i], yy, 16, {
-        ...o,
+      T(String(t), col[i], yy, o.s ?? 14, {
+        c: o.c,
+        b: o.b,
         a: i > 2 ? 'right' : 'left',
         w: widths[i],
       }),
@@ -128,12 +129,23 @@ export async function renderSaleInvoiceCanvas(
   };
 
   x.fillStyle = color;
-  x.fillRect(40, y, 920, 36);
-  row(['#', 'Item name', 'HSN/SAC', 'Qty', 'Price/unit', 'Discount', 'GST', 'Amount'], y + 24, {
+  x.fillRect(40, y, 920, 46);
+  row(['#', 'Item name', 'HSN/SAC', 'Qty', '', '', 'Discount', 'GST', 'Amount'], y + 28, {
     c: '#fff',
     b: true,
+    s: 14,
   });
-  y += 66;
+  row(['', '', '', '', 'Price/', 'Rate', '', '', ''], y + 19, {
+    c: '#fff',
+    b: true,
+    s: 14,
+  });
+  row(['', '', '', '', 'unit', '(incl. tax)', '', '', ''], y + 36, {
+    c: '#fff',
+    b: true,
+    s: 13,
+  });
+  y += 72;
 
   let sub = 0;
   let qty = 0;
@@ -142,6 +154,7 @@ export async function renderSaleInvoiceCanvas(
   const rates: Record<string, number> = {};
   sale.items.forEach((i, n) => {
     const [label, rt] = TAX[i.tx] || TAX[0];
+    const inclUnit = R(i.base * (1 + rt / 100));
     sub += i.sub;
     qty += i.q;
     disc += i.da;
@@ -154,6 +167,7 @@ export async function renderSaleInvoiceCanvas(
         i.hsn || '',
         `${i.q} ${i.u}`,
         i.base.toFixed(2),
+        inclUnit.toFixed(2),
         `${i.da.toFixed(2)} (${i.dp}%)`,
         `${i.ta.toFixed(2)} (${rt}%)`,
         i.total.toFixed(2),
@@ -163,20 +177,22 @@ export async function renderSaleInvoiceCanvas(
     if (i.per) {
       const e = eqUnit(i);
       if (e) {
-        T(`= ${e}`, 90, y + 20, 14, { c: '#555' });
-        y += 20;
+        T(`= ${e}`, 80, y + 19, 13, { c: '#555', w: 195 });
+        y += 19;
       }
     }
-    y += 32;
+    y += 30;
   });
 
   x.fillStyle = '#999';
   x.fillRect(40, y, 920, 1);
-  y += 30;
+  y += 28;
   if (sale.items.length) {
-    row(['', 'Total', '', String(qty), '', disc.toFixed(2), tax.toFixed(2), sale.total.toFixed(2)], y, {
-      b: true,
-    });
+    row(
+      ['', 'Total', '', String(qty), '', '', disc.toFixed(2), tax.toFixed(2), sale.total.toFixed(2)],
+      y,
+      { b: true, s: 15 },
+    );
   }
   y += 45;
 
@@ -356,17 +372,20 @@ export async function renderPurchaseBillPdf(
   y = Math.max(ly, dy) + 10;
 
   x.fillStyle = col;
-  x.fillRect(45, y, 910, 36);
-  const hd = (t: string, px: number, r?: boolean) => T(t, px, y + 24, 16, { r, c: '#fff' });
+  x.fillRect(45, y, 910, 46);
+  const hd = (t: string, px: number, r?: boolean, yy = y + 27, s = 14) =>
+    T(t, px, yy, s, { r, c: '#fff', b: true });
   hd('#', 52);
-  hd('Item Name', 90);
-  hd('HSN/ SAC', 330);
-  hd('Quantity', 525, true);
-  hd('Unit', 623, true);
-  hd('Price/ Unit', 732, true);
-  hd('GST', 840, true);
+  hd('Item Name', 84);
+  hd('HSN/SAC', 280);
+  hd('Qty', 434, true);
+  hd('Unit', 506, true);
+  hd('Price/Unit', 612, true);
+  hd('Rate', 722, true, y + 20, 14);
+  hd('(incl. tax)', 722, true, y + 37, 13);
+  hd('GST', 836, true);
   hd('Amount', 950, true);
-  y += 36;
+  y += 46;
 
   let sub = 0;
   let qty = 0;
@@ -375,24 +394,26 @@ export async function renderPurchaseBillPdf(
   const rates: Record<string, number> = {};
   b.items.forEach((i, n) => {
     const [label, rt] = TAX[i.tx] || TAX[0];
+    const inclUnit = R(i.base * (1 + rt / 100));
     sub += i.sub;
     qty += i.q;
     tax += i.ta;
     disc += i.da;
     if (rt) rates[label] = (rates[label] || 0) + i.ta;
     const eq = i.per ? eqUnit(i) : '';
-    const nm = wrap(i.name + (eq ? `\n= ${eq}` : ''), 220, 16);
-    const h = Math.max(2, nm.length) * 22 + 14;
-    const m = y + h / 2 + 6;
-    T(String(n + 1), 52, m, 16);
-    nm.forEach((l, k) => T(l, 90, m - (nm.length - 1) * 11 + k * 22, 16, { w: 230 }));
-    T(i.hsn || '', 330, m, 16, { w: 110 });
-    T(String(i.q), 525, m, 16, { r: true });
-    T(i.u, 623, m, 16, { r: true });
-    T(M(i.base), 732, m, 16, { r: true, w: 105 });
-    T(M(i.ta), 840, m - 10, 16, { r: true, w: 100 });
-    T(`(${rt}%)`, 840, m + 12, 16, { r: true });
-    T(M(i.total), 950, m, 16, { r: true, w: 105 });
+    const nm = wrap(i.name + (eq ? `\n= ${eq}` : ''), 184, 15);
+    const h = Math.max(2, nm.length) * 21 + 14;
+    const m = y + h / 2 + 5;
+    T(String(n + 1), 52, m, 15, { w: 26 });
+    nm.forEach((l, k) => T(l, 84, m - (nm.length - 1) * 10 + k * 21, 15, { w: 188 }));
+    T(i.hsn || '', 280, m, 14, { w: 82 });
+    T(String(i.q), 434, m, 15, { r: true, w: 66 });
+    T(i.u, 506, m, 15, { r: true, w: 66 });
+    T(M(i.base), 612, m, 15, { r: true, w: 98 });
+    T(M(inclUnit), 722, m, 15, { r: true, w: 102 });
+    T(M(i.ta), 836, m - 9, 14, { r: true, w: 106 });
+    T(`(${rt}%)`, 836, m + 11, 13, { r: true, w: 106 });
+    T(M(i.total), 950, m, 15, { r: true, w: 106 });
     y += h;
   });
 
@@ -402,10 +423,10 @@ export async function renderPurchaseBillPdf(
   };
   rule();
   if (b.items.length) {
-    T('Total', 90, y + 26, 17, { b: true });
-    T(String(qty), 525, y + 26, 17, { r: true, b: true });
-    T(M(tax), 840, y + 26, 17, { r: true, b: true });
-    T(M(b.total), 950, y + 26, 17, { r: true, b: true });
+    T('Total', 84, y + 26, 16, { b: true });
+    T(String(qty), 434, y + 26, 16, { r: true, b: true });
+    T(M(tax), 836, y + 26, 16, { r: true, b: true });
+    T(M(b.total), 950, y + 26, 16, { r: true, b: true });
     y += 38;
     rule();
   }
