@@ -18,12 +18,9 @@ import {
   type BillingSnapshot,
   type BillRecord,
   type BusinessProfile,
-  type ChequeStatus,
   type Customer,
-  type CustomerPayment,
   type FirmSummary,
   type GstReportName,
-  type InitialPaymentDraft,
   type PnlAmounts,
   type ProductItem,
   type ScreenId,
@@ -34,7 +31,6 @@ import {
   applyTheme,
   createNewFirm,
   deleteCustomer,
-  deleteCustomerPayment,
   deleteFirm,
   deletePurchase,
   deleteSale,
@@ -45,7 +41,6 @@ import {
   restoreBackupToCloud,
   saveBank,
   saveCustomer,
-  saveCustomerPayment,
   saveFirmSummary,
   saveItem,
   savePayments,
@@ -56,16 +51,6 @@ import {
   saveSettings,
   saveSupplier,
 } from './lib/billingService';
-import {
-  computeBillPaymentSummary,
-  computePaymentAllocation,
-  computePreviousBalanceForBill,
-  isConfirmedPayment,
-  legacyPaidAmount,
-  normalizePaymentMethod,
-  sortPaymentsNewestFirst,
-  syncBillWithPayments,
-} from './lib/creditHelpers';
 import {
   clearUserCache,
   readCachedFirms,
@@ -87,9 +72,6 @@ import { InvoicePreviewView } from './components/InvoicePreviewView';
 import { CustomerEditorView, SupplierEditorView } from './components/PartyEditorView';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PartyStatementView } from './components/PartyStatementView';
-import { PaymentHistoryView } from './components/PaymentHistoryView';
-import { PaymentModal } from './components/PaymentModal';
-import { PaymentReceiptModal } from './components/PaymentReceiptModal';
 import { ProfileView } from './components/ProfileView';
 import { PurchaseListView } from './components/PurchaseListView';
 import { SaleReportView } from './components/SaleReportView';
@@ -138,7 +120,6 @@ const EMPTY_SNAPSHOT: BillingSnapshot = {
   settings: DEFAULT_SETTINGS,
   bank: EMPTY_BANK,
   payments: [],
-  customerPayments: [],
   pnl: {},
   customers: [],
   suppliers: [],
@@ -194,22 +175,6 @@ function BillingApp() {
     open: boolean;
     defaultMode: 'auto' | 'sale' | 'purchase';
   }>({ open: false, defaultMode: 'auto' });
-  const [paymentModal, setPaymentModal] = useState<{
-    open: boolean;
-    bill: BillRecord | null;
-    editing: CustomerPayment | null;
-  }>({ open: false, bill: null, editing: null });
-  const [receiptModal, setReceiptModal] = useState<{
-    open: boolean;
-    payment: CustomerPayment | null;
-    bill: BillRecord | null;
-  }>({ open: false, payment: null, bill: null });
-  const [paymentHistoryConfig, setPaymentHistoryConfig] = useState<{
-    title?: string;
-    initialStatusFilter?: 'all' | 'confirmed' | 'pending' | 'bounced';
-    initialBillId?: string;
-    readOnly?: boolean;
-  }>({});
 
   useEffect(() => {
     activeBillRef.current = activeBill;
@@ -753,8 +718,6 @@ function BillingApp() {
       data.customers,
       data.bank,
       '#0b6e5f',
-      data.sales,
-      data.customerPayments,
     );
     const save = (type: 'png' | 'pdf') => {
       closeSheet();
@@ -798,8 +761,6 @@ function BillingApp() {
       data.customers,
       data.bank,
       '#0b6e5f',
-      data.sales,
-      data.customerPayments,
     );
     const send = async (type: 'png' | 'pdf') => {
       closeSheet();
@@ -823,7 +784,6 @@ function BillingApp() {
   };
 
   const openSaleMoreSheet = (sale: BillRecord) => {
-    const sum = computeBillPaymentSummary(sale, data.customerPayments);
     const actions: SheetAction[] = [
       { label: 'Edit', onClick: () => openSaleEditor(sale) },
       {
@@ -834,38 +794,22 @@ function BillingApp() {
           goScreen('inv');
         },
       },
-    ];
-    if (sum.balance > 0) {
-      actions.push({
-        label: 'Record payment',
-        onClick: () => {
+      {
+        label: 'Delete',
+        confirmLabel: 'Tap again to delete this sale',
+        danger: true,
+        onClick: async () => {
+          if (!user) return;
+          await deleteSale(user.uid, sale.id, activeFirmId);
+          setData((d) => ({
+            ...d,
+            sales: d.sales.filter((x) => x.id !== sale.id),
+          }));
           closeSheet();
-          setPaymentModal({ open: true, bill: sale, editing: null });
+          showToast('Sale deleted');
         },
-      });
-    }
-    actions.push({
-      label: 'Delete',
-      confirmLabel: 'Tap again to delete this sale',
-      danger: true,
-      onClick: async () => {
-        if (!user) return;
-        const linkedPayments = data.customerPayments.filter((p) => p.billId === sale.id);
-        await deleteSale(user.uid, sale.id, activeFirmId);
-        if (linkedPayments.length > 0) {
-          await Promise.all(
-            linkedPayments.map((p) => deleteCustomerPayment(user.uid, p.id, activeFirmId)),
-          );
-        }
-        setData((d) => ({
-          ...d,
-          sales: d.sales.filter((x) => x.id !== sale.id),
-          customerPayments: d.customerPayments.filter((p) => p.billId !== sale.id),
-        }));
-        closeSheet();
-        showToast('Sale deleted');
       },
-    });
+    ];
     openSheet({
       title: `${sale.cust} • ${sale.pre}${sale.no}`,
       actions,
@@ -944,7 +888,6 @@ function BillingApp() {
       settings: { ...DEFAULT_SETTINGS },
       bank: { ...EMPTY_BANK },
       payments: [],
-      customerPayments: [],
       pnl: {},
       customers: [],
       suppliers: [],
@@ -1041,349 +984,18 @@ function BillingApp() {
     });
   };
 
-  const findCustomerIdByName = (name: string): string =>
-    data.customers.find((c) => c.name.toLowerCase() === name.trim().toLowerCase())?.id || '';
-
-  const applySyncedBillLocally = (syncedBill: BillRecord, nextPayments: CustomerPayment[]) => {
-    setData((d) => ({
-      ...d,
-      customerPayments: sortPaymentsNewestFirst(nextPayments),
-      sales: d.sales.map((s) => (s.id === syncedBill.id ? syncedBill : s)),
-    }));
-    if (previewSaleRef.current?.id === syncedBill.id) {
-      previewSaleRef.current = syncedBill;
-      setPreviewSale(syncedBill);
-    }
-    if (activeBillRef.current?.id === syncedBill.id) {
-      activeBillRef.current = syncedBill;
-      setActiveBill(syncedBill);
-    }
-  };
-
-  const handleSaveCustomerPayment = async (payment: CustomerPayment, isExisting: boolean) => {
-    if (!user) return;
-    const bill = data.sales.find((s) => s.id === payment.billId);
-    if (!bill) {
-      showToast('Linked invoice not found.');
-      return;
-    }
-
-    let workingPayments = [...data.customerPayments];
-
-    // If this is a legacy bill that had a recorded received amount without individual records,
-    // materialize that previous payment first so history is never lost.
-    if (!isExisting) {
-      const existingForBill = workingPayments.filter((p) => p.billId === bill.id);
-      const legacyAmt = legacyPaidAmount(bill);
-      if (existingForBill.length === 0 && legacyAmt > 0) {
-        const legacyMethod = normalizePaymentMethod(bill.pay);
-        const legacyRec: CustomerPayment = {
-          id: safeId('pay'),
-          billId: bill.id,
-          billNo: `${bill.pre}${bill.no}`,
-          customerId: payment.customerId || findCustomerIdByName(bill.cust),
-          customerName: bill.cust,
-          amount: legacyAmt,
-          method: legacyMethod,
-          date: bill.date || todayIso(),
-          recordedDate: bill.date || todayIso(),
-          referenceId: '',
-          remarks: 'Previously recorded payment',
-          chequeNumber: '',
-          chequeBank: '',
-          chequeDate: '',
-          chequeStatus: legacyMethod === 'Cheque' ? 'cleared' : '',
-        };
-        const savedLegacy = await saveCustomerPayment(user.uid, legacyRec, false, activeFirmId);
-        workingPayments = [savedLegacy, ...workingPayments];
-      }
-    }
-
-    const prevPayment = isExisting
-      ? data.customerPayments.find((p) => p.id === payment.id)
-      : undefined;
-    const justCleared =
-      payment.method === 'Cheque' &&
-      payment.chequeStatus === 'cleared' &&
-      (!isExisting || prevPayment?.chequeStatus !== 'cleared');
-
-    const normalizedPayment: CustomerPayment = {
-      ...payment,
-      clearedDate:
-        payment.method === 'Cheque' && payment.chequeStatus === 'cleared'
-          ? payment.clearedDate || todayIso()
-          : payment.method === 'Cheque'
-            ? ''
-            : payment.clearedDate || '',
-    };
-
-    const targetSummaryBefore = computeBillPaymentSummary(bill, workingPayments);
-    const shouldTryMultiAllocation =
-      (!isExisting || justCleared) &&
-      isConfirmedPayment(normalizedPayment) &&
-      normalizedPayment.amount > targetSummaryBefore.balance + 0.001;
-
-    if (shouldTryMultiAllocation) {
-      const alloc = computePaymentAllocation(
-        bill,
-        normalizedPayment.amount,
-        data.sales,
-        workingPayments,
-      );
-      if (
-        alloc.allocations.length > 0 &&
-        (alloc.openingCleared > 0 || alloc.priorCleared > 0)
-      ) {
-        const primaryIdx = Math.max(
-          0,
-          alloc.allocations.findIndex((a) => a.kind === 'current'),
-        );
-        const affectedBills = new Map<string, BillRecord>();
-        let nextPayments = [...workingPayments];
-        let primarySavedPayment: CustomerPayment | null = null;
-        const sourceBillLabel = `${bill.pre}${bill.no}`;
-        const userNote = normalizedPayment.remarks.trim();
-
-        for (let i = 0; i < alloc.allocations.length; i += 1) {
-          const entry = alloc.allocations[i];
-          const entryBill = affectedBills.get(entry.bill.id) || entry.bill;
-
-          // Materialize legacy paid amount on any prior bill before adding its first record
-          const existingForEntry = nextPayments.filter((p) => p.billId === entryBill.id);
-          const entryLegacyAmt = legacyPaidAmount(entryBill);
-          if (existingForEntry.length === 0 && entryLegacyAmt > 0 && entryBill.id !== bill.id) {
-            const legacyMethod = normalizePaymentMethod(entryBill.pay);
-            const legacyRec: CustomerPayment = {
-              id: safeId('pay'),
-              billId: entryBill.id,
-              billNo: `${entryBill.pre}${entryBill.no}`,
-              customerId: normalizedPayment.customerId || findCustomerIdByName(entryBill.cust),
-              customerName: entryBill.cust,
-              amount: entryLegacyAmt,
-              method: legacyMethod,
-              date: entryBill.date || todayIso(),
-              recordedDate: entryBill.date || todayIso(),
-              referenceId: '',
-              remarks: 'Previously recorded payment',
-              chequeNumber: '',
-              chequeBank: '',
-              chequeDate: '',
-              chequeStatus: legacyMethod === 'Cheque' ? 'cleared' : '',
-            };
-            const savedLegacy = await saveCustomerPayment(user.uid, legacyRec, false, activeFirmId);
-            nextPayments = [savedLegacy, ...nextPayments];
-          }
-
-          const isPrimary = i === primaryIdx;
-          const autoRemark =
-            entry.kind === 'opening'
-              ? `Against manual opening / previous due (paid with ${sourceBillLabel})`
-              : entry.kind === 'prior'
-                ? `Previous bill payment (paid with ${sourceBillLabel})`
-                : `Part of ₹${alloc.totalAllocated.toFixed(2)} combined payment`;
-          const combinedRemark = userNote ? `${userNote} · ${autoRemark}` : autoRemark;
-
-          const payDoc: CustomerPayment = {
-            ...normalizedPayment,
-            id: isPrimary ? normalizedPayment.id : safeId('pay'),
-            billId: entryBill.id,
-            billNo: `${entryBill.pre}${entryBill.no}`,
-            amount: R(entry.amount),
-            remarks: combinedRemark,
-          };
-          const savedPay = await saveCustomerPayment(
-            user.uid,
-            payDoc,
-            isPrimary && isExisting,
-            activeFirmId,
-          );
-          const payIdx = nextPayments.findIndex((p) => p.id === savedPay.id);
-          nextPayments =
-            payIdx < 0
-              ? [savedPay, ...nextPayments]
-              : nextPayments.map((p, idx) => (idx === payIdx ? savedPay : p));
-          if (isPrimary) primarySavedPayment = savedPay;
-
-          let updatedEntryBill = entryBill;
-          if (entry.kind === 'opening') {
-            const nextPrev = R(Math.max(0, N(entryBill.prev) - entry.amount));
-            updatedEntryBill = { ...entryBill, prev: nextPrev > 0 ? nextPrev.toFixed(2) : '' };
-          }
-          affectedBills.set(updatedEntryBill.id, updatedEntryBill);
-        }
-
-        const syncedBillsMap = new Map<string, BillRecord>();
-        for (const [bId, bRec] of affectedBills.entries()) {
-          const payForB = nextPayments.filter((p) => p.billId === bId);
-          const synced = await saveSale(
-            user.uid,
-            syncBillWithPayments(bRec, payForB),
-            true,
-            activeFirmId,
-          );
-          syncedBillsMap.set(bId, synced);
-        }
-
-        setData((d) => ({
-          ...d,
-          customerPayments: sortPaymentsNewestFirst(nextPayments),
-          sales: d.sales.map((s) => syncedBillsMap.get(s.id) || s),
-        }));
-        if (previewSaleRef.current) {
-          const updatedPreview = syncedBillsMap.get(previewSaleRef.current.id);
-          if (updatedPreview) {
-            previewSaleRef.current = updatedPreview;
-            setPreviewSale(updatedPreview);
-          }
-        }
-        if (activeBillRef.current) {
-          const updatedActive = syncedBillsMap.get(activeBillRef.current.id);
-          if (updatedActive) {
-            activeBillRef.current = updatedActive;
-            setActiveBill(updatedActive);
-          }
-        }
-
-        if (justCleared && primarySavedPayment) {
-          const receiptBill = syncedBillsMap.get(primarySavedPayment.billId) || bill;
-          setReceiptModal({ open: true, payment: primarySavedPayment, bill: receiptBill });
-          showToast(
-            `Cheque cleared (₹${alloc.totalAllocated.toFixed(2)}) across previous due & this bill`,
-          );
-        } else {
-          showToast(
-            `Payment of ₹${alloc.totalAllocated.toFixed(2)} applied across previous due & this bill`,
-          );
-        }
-        return;
-      }
-    }
-
-    const savedPayment = await saveCustomerPayment(
-      user.uid,
-      normalizedPayment,
-      isExisting,
-      activeFirmId,
-    );
-    const existsIdx = workingPayments.findIndex((p) => p.id === savedPayment.id);
-    const nextPayments =
-      existsIdx < 0
-        ? [savedPayment, ...workingPayments]
-        : workingPayments.map((p, i) => (i === existsIdx ? savedPayment : p));
-
-    const paymentsForBill = nextPayments.filter((p) => p.billId === bill.id);
-    const syncedBill = await saveSale(
-      user.uid,
-      syncBillWithPayments(bill, paymentsForBill),
-      true,
-      activeFirmId,
-    );
-
-    applySyncedBillLocally(syncedBill, nextPayments);
-    if (justCleared) {
-      setReceiptModal({ open: true, payment: savedPayment, bill: syncedBill });
-      showToast('Cheque cleared — receipt generated');
-    } else {
-      showToast(isExisting ? 'Payment updated' : 'Payment recorded');
-    }
-  };
-
-  const handleDeleteCustomerPayment = async (payment: CustomerPayment) => {
-    if (!user) return;
-    await deleteCustomerPayment(user.uid, payment.id, activeFirmId);
-    const nextPayments = data.customerPayments.filter((p) => p.id !== payment.id);
-    const bill = data.sales.find((s) => s.id === payment.billId);
-
-    if (bill) {
-      const remainingForBill = nextPayments.filter((p) => p.billId === bill.id);
-      const updatedBill =
-        remainingForBill.length === 0
-          ? {
-              ...bill,
-              rc: false,
-              rv: '',
-              due: R(Math.max(0, bill.total)),
-              cash: false,
-            }
-          : syncBillWithPayments(bill, remainingForBill);
-      const syncedBill = await saveSale(user.uid, updatedBill, true, activeFirmId);
-      applySyncedBillLocally(syncedBill, nextPayments);
-    } else {
-      setData((d) => ({ ...d, customerPayments: sortPaymentsNewestFirst(nextPayments) }));
-    }
-    showToast('Payment deleted');
-  };
-
-  const handleUpdateChequeStatus = async (payment: CustomerPayment, status: ChequeStatus) => {
-    if (!user || payment.method !== 'Cheque') return;
-    const bill = data.sales.find((s) => s.id === payment.billId);
-    if (bill && status === 'cleared' && payment.chequeStatus !== 'cleared') {
-      const summary = computeBillPaymentSummary(bill, data.customerPayments);
-      const prevBal = computePreviousBalanceForBill(bill, data.sales, data.customerPayments);
-      const maxClearable = R(summary.balance + prevBal);
-      if (payment.amount > maxClearable + 0.001) {
-        showToast(
-          `Cannot clear cheque: amount exceeds total balance due (₹${maxClearable.toFixed(2)}).`,
-        );
-        return;
-      }
-    }
-    await handleSaveCustomerPayment(
-      {
-        ...payment,
-        chequeStatus: status,
-        clearedDate: status === 'cleared' ? todayIso() : '',
-      },
-      true,
-    );
-  };
-
-  const handleSaveBill = async (
-    bill: BillRecord,
-    addMore: boolean,
-    initialPayment?: InitialPaymentDraft | null,
-    manualOpeningDue?: string | null,
-  ) => {
+  const handleSaveBill = async (bill: BillRecord, addMore: boolean) => {
     if (!user) return;
     if (billMode === 'sale') {
       const exists = data.sales.some((s) => s.id === bill.id);
       const savedBill = await saveSale(user.uid, bill, exists, activeFirmId);
-
-      // Persist manual opening/previous due on the customer's chronologically earliest bill
-      // (avoiding double-counting across subsequent bills).
-      let updatedEarliestBill: BillRecord | null = null;
-      if (manualOpeningDue !== undefined && manualOpeningDue !== null) {
-        const priorPool = data.sales.filter((s) => s.id !== savedBill.id);
-        const nameLower = savedBill.cust.trim().toLowerCase();
-        const earliest = priorPool
-          .filter((s) => s.cust.trim().toLowerCase() === nameLower)
-          .sort(
-            (a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id),
-          )[0];
-        const parsedOpening = Math.max(0, N(manualOpeningDue));
-        const nextOpeningStr = parsedOpening > 0 ? R(parsedOpening).toFixed(2) : '';
-        if (earliest && (earliest.prev || '') !== nextOpeningStr) {
-          updatedEarliestBill = await saveSale(
-            user.uid,
-            { ...earliest, prev: nextOpeningStr },
-            true,
-            activeFirmId,
-          );
-        }
-      }
-
       setData((d) => {
         const idx = d.sales.findIndex((s) => s.id === savedBill.id);
-        let nextSales =
+        const nextSales =
           idx < 0 ? [...d.sales, savedBill] : d.sales.map((s, i) => (i === idx ? savedBill : s));
-        if (updatedEarliestBill) {
-          const earliest = updatedEarliestBill;
-          nextSales = nextSales.map((s) => (s.id === earliest.id ? earliest : s));
-        }
         return { ...d, sales: nextSales };
       });
       // Ensure customer exists in directory
-      let custId = findCustomerIdByName(bill.cust);
       const existingCust = data.customers.find(
         (c) => c.name.toLowerCase() === bill.cust.toLowerCase(),
       );
@@ -1401,7 +1013,6 @@ function BillingApp() {
           },
           activeFirmId,
         );
-        custId = updatedCust.id;
         setData((d) => {
           const idx = d.customers.findIndex((c) => c.id === updatedCust.id);
           const next =
@@ -1412,58 +1023,16 @@ function BillingApp() {
         });
       }
 
-      // Create independent payment record if an initial payment was recorded on save
-      let finalBill = savedBill;
-      let clearedInitialPay: CustomerPayment | null = null;
-      const existingPayForBill = data.customerPayments.some((p) => p.billId === savedBill.id);
-      if (!existingPayForBill && initialPayment && initialPayment.amount > 0) {
-        const isClearedCheque =
-          initialPayment.method === 'Cheque' && initialPayment.chequeStatus === 'cleared';
-        const newPay: CustomerPayment = {
-          id: safeId('pay'),
-          billId: savedBill.id,
-          billNo: `${savedBill.pre}${savedBill.no}`,
-          customerId: custId,
-          customerName: savedBill.cust,
-          amount: R(initialPayment.amount),
-          method: initialPayment.method,
-          date: initialPayment.date || savedBill.date,
-          recordedDate: todayIso(),
-          referenceId: initialPayment.referenceId,
-          remarks: initialPayment.remarks,
-          chequeNumber: initialPayment.chequeNumber,
-          chequeBank: initialPayment.chequeBank,
-          chequeDate: initialPayment.chequeDate,
-          chequeStatus: initialPayment.chequeStatus,
-          clearedDate: isClearedCheque ? todayIso() : '',
-        };
-        const savedPay = await saveCustomerPayment(user.uid, newPay, false, activeFirmId);
-        const nextPayments = sortPaymentsNewestFirst([savedPay, ...data.customerPayments]);
-        finalBill = await saveSale(
-          user.uid,
-          syncBillWithPayments(savedBill, [savedPay]),
-          true,
-          activeFirmId,
-        );
-        applySyncedBillLocally(finalBill, nextPayments);
-        if (isClearedCheque) {
-          clearedInitialPay = savedPay;
-        }
-      }
-
-      showToast(clearedInitialPay ? 'Sale saved — cheque receipt generated' : 'Sale saved');
+      showToast('Sale saved');
       if (addMore) {
         const blank = createBlankBill(false);
         activeBillRef.current = blank;
         setActiveBill(blank);
         setActiveBillKey((k) => k + 1);
       } else {
-        previewSaleRef.current = finalBill;
-        setPreviewSale(finalBill);
+        previewSaleRef.current = savedBill;
+        setPreviewSale(savedBill);
         goScreen('inv', { replace: true });
-        if (clearedInitialPay) {
-          setReceiptModal({ open: true, payment: clearedInitialPay, bill: finalBill });
-        }
       }
     } else {
       const exists = data.purchases.some((p) => p.id === bill.id);
@@ -1619,7 +1188,6 @@ function BillingApp() {
       suppliers: data.suppliers,
       purchases: data.purchases,
       pnl: data.pnl,
-      customerPayments: data.customerPayments,
     };
     downloadBlob(`billing-backup-${todayIso()}.json`, JSON.stringify(payload));
     showToast('Backup saved');
@@ -1718,7 +1286,6 @@ function BillingApp() {
           profile={data.profile}
           sales={data.sales}
           customers={data.customers}
-          customerPayments={data.customerPayments}
           homeTab={homeTab}
           firmsCount={firms.length}
           syncing={syncing}
@@ -1729,31 +1296,6 @@ function BillingApp() {
           onNewSale={() => openSaleEditor()}
           onScanBill={() => setScanModal({ open: true, defaultMode: 'auto' })}
           onEditSale={(s) => openSaleEditor(s)}
-          onRecordPayment={(s) => setPaymentModal({ open: true, bill: s, editing: null })}
-          onOpenSalePayments={(s, mode) => {
-            setPaymentHistoryConfig({
-              title:
-                mode === 'pending'
-                  ? `Pending · ${s.pre}${s.no}`
-                  : `Paid history · ${s.pre}${s.no}`,
-              initialStatusFilter: mode === 'pending' ? 'pending' : 'all',
-              initialBillId: s.id,
-              readOnly: true,
-            });
-            goScreen('paymentHistory');
-          }}
-          onOpenPaymentHistory={() => {
-            setPaymentHistoryConfig({});
-            goScreen('paymentHistory');
-          }}
-          onOpenPendingHistory={() => {
-            setPaymentHistoryConfig({
-              title: 'Pending cheque history',
-              initialStatusFilter: 'pending',
-              readOnly: true,
-            });
-            goScreen('paymentHistory');
-          }}
           onDownloadSale={(s) => void downloadSaleFromList(s)}
           onShareSale={(s) => void shareSaleFromList(s)}
           onMoreSale={openSaleMoreSheet}
@@ -1848,14 +1390,8 @@ function BillingApp() {
           products={data.items}
           sales={data.sales}
           purchases={data.purchases}
-          customerPayments={data.customerPayments}
           customPayments={data.payments}
           onSaveBill={handleSaveBill}
-          onManagePayments={(b) => {
-            previewSaleRef.current = b;
-            setPreviewSale(b);
-            goScreen('inv');
-          }}
           onAddPaymentType={handleAddPaymentType}
           onQuickSaveProduct={handleQuickSaveProduct}
           onOpenPartyEditor={(existing, presetName, presetPhone) => {
@@ -1879,24 +1415,11 @@ function BillingApp() {
       {screen === 'inv' && previewSale && (
         <InvoicePreviewView
           sale={previewSale}
-          sales={data.sales}
           profile={data.profile}
           customers={data.customers}
-          customerPayments={data.customerPayments}
           bank={data.bank}
           onSaveBank={handleSaveBank}
           onEdit={() => openSaleEditor(previewSale)}
-          onRecordPayment={() =>
-            setPaymentModal({ open: true, bill: previewSale, editing: null })
-          }
-          onEditPayment={(payment) =>
-            setPaymentModal({ open: true, bill: previewSale, editing: payment })
-          }
-          onDeletePayment={handleDeleteCustomerPayment}
-          onUpdateChequeStatus={handleUpdateChequeStatus}
-          onViewReceipt={(payment) =>
-            setReceiptModal({ open: true, payment, bill: previewSale })
-          }
           onClose={() => goBack('home')}
           onOpenSheet={(title, actions) => openSheet({ title, actions })}
           onCloseSheet={closeSheet}
@@ -1961,50 +1484,8 @@ function BillingApp() {
           profile={data.profile}
           customers={data.customers}
           sales={data.sales}
-          customerPayments={data.customerPayments}
           initialParty={statementParty}
-          onOpenBill={(bill) => {
-            previewSaleRef.current = bill;
-            setPreviewSale(bill);
-            goScreen('inv');
-          }}
-          onRecordPayment={(bill) => setPaymentModal({ open: true, bill, editing: null })}
-          onEditPayment={(payment, bill) =>
-            setPaymentModal({ open: true, bill, editing: payment })
-          }
-          onDeletePayment={handleDeleteCustomerPayment}
-          onUpdateChequeStatus={handleUpdateChequeStatus}
-          onViewReceipt={(payment, bill) =>
-            setReceiptModal({ open: true, payment, bill })
-          }
           onBack={() => goBack('home', 'parties')}
-          onToast={showToast}
-        />
-      )}
-
-      {screen === 'paymentHistory' && (
-        <PaymentHistoryView
-          key={`${paymentHistoryConfig.initialBillId || 'all'}-${paymentHistoryConfig.initialStatusFilter || 'all'}-${paymentHistoryConfig.readOnly ? 'ro' : 'rw'}`}
-          sales={data.sales}
-          customerPayments={data.customerPayments}
-          title={paymentHistoryConfig.title}
-          initialStatusFilter={paymentHistoryConfig.initialStatusFilter}
-          initialBillId={paymentHistoryConfig.initialBillId}
-          readOnly={paymentHistoryConfig.readOnly}
-          onEditPayment={(payment, bill) =>
-            setPaymentModal({ open: true, bill, editing: payment })
-          }
-          onDeletePayment={handleDeleteCustomerPayment}
-          onUpdateChequeStatus={handleUpdateChequeStatus}
-          onViewReceipt={(payment, bill) =>
-            setReceiptModal({ open: true, payment, bill })
-          }
-          onOpenBill={(bill) => {
-            previewSaleRef.current = bill;
-            setPreviewSale(bill);
-            goScreen('inv');
-          }}
-          onBack={() => goBack('home', 'tx')}
           onToast={showToast}
         />
       )}
@@ -2126,33 +1607,6 @@ function BillingApp() {
           businessGstin={data.profile.gstin}
           onApply={handleApplyScannedBill}
           onClose={() => setScanModal((m) => ({ ...m, open: false }))}
-        />
-      )}
-
-      {paymentModal.open && paymentModal.bill && (
-        <PaymentModal
-          bill={paymentModal.bill}
-          customerId={findCustomerIdByName(paymentModal.bill.cust)}
-          allSales={data.sales}
-          allPayments={data.customerPayments}
-          editingPayment={paymentModal.editing}
-          onSave={handleSaveCustomerPayment}
-          onDelete={paymentModal.editing ? handleDeleteCustomerPayment : undefined}
-          onClose={() => setPaymentModal({ open: false, bill: null, editing: null })}
-          onToast={showToast}
-        />
-      )}
-
-      {receiptModal.open && receiptModal.payment && receiptModal.bill && (
-        <PaymentReceiptModal
-          payment={receiptModal.payment}
-          bill={receiptModal.bill}
-          profile={data.profile}
-          customers={data.customers}
-          allSales={data.sales}
-          allPayments={data.customerPayments}
-          onClose={() => setReceiptModal({ open: false, payment: null, bill: null })}
-          onToast={showToast}
         />
       )}
 

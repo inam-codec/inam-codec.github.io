@@ -1,30 +1,17 @@
 import { ArrowLeft, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BASE_PAYMENT_TYPES,
   GSTIN_PATTERN,
-  PAYMENT_METHODS,
   SUPPLY_STATES,
   TAX,
   type BillRecord,
-  type ChequeStatus,
   type Customer,
-  type CustomerPayment,
-  type InitialPaymentDraft,
   type LineItem,
-  type PaymentMethod,
   type ProductItem,
   type Supplier,
 } from '../types/billing';
-import {
-  computeBillPaymentSummary,
-  computePreviousBalanceForBill,
-  getCustomerEarliestBill,
-  normalizePaymentMethod,
-  paymentStatusBadgeClass,
-  paymentStatusLabel,
-} from '../lib/creditHelpers';
-import { compressImage, M, N, qtyText, R, todayIso } from '../lib/format';
+import { compressImage, M, N, qtyText, R } from '../lib/format';
 import { GstinBadge } from './GstinBadge';
 import { LineItemModal } from './LineItemModal';
 
@@ -36,15 +23,8 @@ interface BillEditorViewProps {
   products: ProductItem[];
   sales: BillRecord[];
   purchases: BillRecord[];
-  customerPayments?: CustomerPayment[];
   customPayments: string[];
-  onSaveBill: (
-    bill: BillRecord,
-    addMore: boolean,
-    initialPayment?: InitialPaymentDraft | null,
-    manualOpeningDue?: string | null,
-  ) => Promise<void>;
-  onManagePayments?: (bill: BillRecord) => void;
+  onSaveBill: (bill: BillRecord, addMore: boolean) => Promise<void>;
   onAddPaymentType: (name: string) => Promise<void>;
   onQuickSaveProduct: (item: Partial<ProductItem> & { name: string }) => Promise<void>;
   onOpenPartyEditor: (existing: Customer | null, presetName: string, presetPhone: string) => void;
@@ -63,10 +43,8 @@ export function BillEditorView(props: BillEditorViewProps) {
     products,
     sales,
     purchases,
-    customerPayments = [],
     customPayments,
     onSaveBill,
-    onManagePayments,
     onAddPaymentType,
     onQuickSaveProduct,
     onOpenPartyEditor,
@@ -83,24 +61,6 @@ export function BillEditorView(props: BillEditorViewProps) {
   const [newPayType, setNewPayType] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Payment history lock for existing sales that already have independent payment transactions
-  const existingPaymentSummary = useMemo(
-    () => (!isPurchase ? computeBillPaymentSummary(initial, customerPayments) : null),
-    [isPurchase, initial, customerPayments],
-  );
-  const hasTrackedPayments = Boolean(!isPurchase && existingPaymentSummary?.hasRecords);
-
-  const [payMethod, setPayMethod] = useState<PaymentMethod>(() =>
-    normalizePaymentMethod(initial.pay),
-  );
-  const [payDate, setPayDate] = useState<string>(initial.date || todayIso());
-  const [payRef, setPayRef] = useState<string>('');
-  const [payRemarks, setPayRemarks] = useState<string>('');
-  const [chqNo, setChqNo] = useState<string>('');
-  const [chqBank, setChqBank] = useState<string>('');
-  const [chqDate, setChqDate] = useState<string>(initial.date || todayIso());
-  const [chqStatus, setChqStatus] = useState<ChequeStatus>('pending');
-
   const itemsSum = useMemo(() => {
     const qty = bill.items.reduce((a, x) => a + N(x.q), 0);
     const disc = bill.items.reduce((a, x) => a + N(x.da), 0);
@@ -110,58 +70,8 @@ export function BillEditorView(props: BillEditorViewProps) {
   }, [bill.items]);
 
   const effectiveTotal = bill.items.length > 0 ? itemsSum.total : N(bill.tot);
-  const enteredReceived = bill.cash ? effectiveTotal : bill.rc ? Math.max(0, N(bill.rv)) : 0;
-  const countsImmediately = isPurchase || payMethod !== 'Cheque' || chqStatus === 'cleared';
-  const confirmedReceived = hasTrackedPayments
-    ? existingPaymentSummary?.confirmedPaid ?? 0
-    : countsImmediately
-      ? enteredReceived
-      : 0;
-  const hasPriorBills = useMemo(() => {
-    if (isPurchase) return false;
-    const nameLower = bill.cust.trim().toLowerCase();
-    if (!nameLower) return false;
-    const custBills = [...sales]
-      .filter((s) => s.cust.trim().toLowerCase() === nameLower)
-      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id));
-    const targetIdx = custBills.findIndex((s) => s.id === bill.id);
-    return targetIdx >= 0 ? targetIdx > 0 : custBills.length > 0;
-  }, [isPurchase, bill.cust, bill.id, sales]);
-
-  const earliestCustomerBill = useMemo(
-    () => (isPurchase ? null : getCustomerEarliestBill(bill.cust, sales)),
-    [isPurchase, bill.cust, sales],
-  );
-  const [manualOpeningInput, setManualOpeningInput] = useState<string>(
-    () => (!isPurchase && earliestCustomerBill ? earliestCustomerBill.prev || '' : ''),
-  );
-  useEffect(() => {
-    if (isPurchase) return;
-    setManualOpeningInput(earliestCustomerBill?.prev || '');
-  }, [isPurchase, earliestCustomerBill?.id, earliestCustomerBill?.prev]);
-
-  const openingOverride = hasPriorBills
-    ? manualOpeningInput.trim() === ''
-      ? 0
-      : Math.max(0, N(manualOpeningInput))
-    : undefined;
-
-  const livePrevAmount = useMemo(
-    () =>
-      isPurchase
-        ? 0
-        : computePreviousBalanceForBill(bill, sales, customerPayments, openingOverride),
-    [isPurchase, bill, sales, customerPayments, openingOverride],
-  );
-
-  const billOnlyBalance = R(Math.max(0, effectiveTotal - confirmedReceived));
-  const balanceDue = R(effectiveTotal + (isPurchase ? 0 : livePrevAmount) - confirmedReceived);
-  const liveStatus =
-    effectiveTotal <= 0 || billOnlyBalance <= 0
-      ? 'paid'
-      : confirmedReceived > 0
-        ? 'partial'
-        : 'unpaid';
+  const effectiveReceived = bill.cash ? effectiveTotal : bill.rc ? N(bill.rv) : 0;
+  const balanceDue = R(effectiveTotal + (isPurchase ? 0 : N(bill.prev)) - effectiveReceived);
 
   const paymentOptions = useMemo(
     () => [...new Set([...BASE_PAYMENT_TYPES, ...customPayments])],
@@ -184,10 +94,10 @@ export function BillEditorView(props: BillEditorViewProps) {
   );
 
   const customerPrevBalance = (name: string): string => {
-    const bal = computePreviousBalanceForBill(
-      { ...bill, cust: name },
-      sales,
-      customerPayments,
+    const bal = R(
+      sales
+        .filter((s) => s.id !== bill.id && s.cust.toLowerCase() === name.toLowerCase())
+        .reduce((a, s) => a + N(s.due), 0),
     );
     return bal ? String(bal) : '';
   };
@@ -255,37 +165,10 @@ export function BillEditorView(props: BillEditorViewProps) {
     const cleanedNo = bill.no.trim();
     const cleanedGstin = (bill.gstin || '').trim().toUpperCase();
     const totNum = effectiveTotal;
-    const rawRc = bill.cash ? true : bill.rc;
-    const rawRv = bill.cash ? totNum : rawRc ? Math.max(0, N(bill.rv)) : 0;
-
-    if (!isPurchase && !hasTrackedPayments && rawRc && rawRv > totNum + 0.001) {
-      onToast(`Payment amount cannot exceed total bill (${M(totNum)}).`);
-      return;
-    }
-
-    if (!isPurchase && !hasTrackedPayments && rawRc && rawRv > 0 && payMethod === 'Cheque') {
-      if (!chqNo.trim() || !chqBank.trim()) {
-        onToast('Enter cheque number and bank name for cheque payments.');
-        return;
-      }
-    }
-
-    const isPendingCheque = !isPurchase && !hasTrackedPayments && payMethod === 'Cheque' && chqStatus !== 'cleared';
-    const rcFinal = hasTrackedPayments
-      ? (existingPaymentSummary?.confirmedPaid ?? 0) > 0
-      : isPendingCheque
-        ? false
-        : rawRc && rawRv > 0;
-    const rvFinal = hasTrackedPayments
-      ? (existingPaymentSummary?.confirmedPaid ?? 0) > 0
-        ? (existingPaymentSummary?.confirmedPaid ?? 0).toFixed(2)
-        : ''
-      : rcFinal
-        ? R(rawRv).toFixed(2)
-        : '';
-    const dueFinal = hasTrackedPayments
-      ? R(Math.max(0, totNum - (existingPaymentSummary?.confirmedPaid ?? 0)))
-      : R(Math.max(0, totNum - (rcFinal ? R(rawRv) : 0)));
+    const rcFinal = bill.cash ? true : bill.rc;
+    const rvFinal = bill.cash ? totNum.toFixed(2) : rcFinal ? bill.rv.trim() : '';
+    const recNum = bill.cash ? totNum : rcFinal ? N(bill.rv) : 0;
+    const dueFinal = R(Math.max(0, totNum - recNum));
 
     if (isPurchase) {
       if (cleanedGstin && !GSTIN_PATTERN.test(cleanedGstin)) {
@@ -314,21 +197,6 @@ export function BillEditorView(props: BillEditorViewProps) {
       }
     }
 
-    const initialPayment: InitialPaymentDraft | null =
-      !isPurchase && !hasTrackedPayments && rawRc && rawRv > 0
-        ? {
-            amount: R(rawRv),
-            method: payMethod,
-            date: /^\d{4}-\d{2}-\d{2}$/.test(payDate) ? payDate : bill.date,
-            referenceId: payRef.trim(),
-            remarks: payRemarks.trim(),
-            chequeNumber: payMethod === 'Cheque' ? chqNo.trim() : '',
-            chequeBank: payMethod === 'Cheque' ? chqBank.trim() : '',
-            chequeDate: payMethod === 'Cheque' ? chqDate || bill.date : '',
-            chequeStatus: payMethod === 'Cheque' ? chqStatus || 'pending' : '',
-          }
-        : null;
-
     setBusy(true);
     try {
       await onSaveBill(
@@ -341,27 +209,19 @@ export function BillEditorView(props: BillEditorViewProps) {
           gstin: isPurchase ? cleanedGstin : undefined,
           eway: bill.eway.trim(),
           ship: isPurchase ? '' : bill.ship.trim(),
-          prev: isPurchase
-            ? ''
-            : hasPriorBills
-              ? livePrevAmount
-                ? livePrevAmount.toFixed(2)
-                : ''
-              : bill.prev.trim(),
+          prev: isPurchase ? '' : bill.prev.trim(),
           tot: totNum.toFixed(2),
           total: totNum,
           rc: rcFinal,
           rv: rvFinal,
           due: dueFinal,
-          pay: !isPurchase && !hasTrackedPayments && rawRc ? payMethod : bill.pay,
+          pay: bill.pay,
           note: bill.note.trim(),
           tt: bill.tt.trim(),
           terms: bill.terms.trim(),
-          cash: bill.cash && !isPendingCheque && dueFinal <= 0,
+          cash: bill.cash,
         },
         addMore,
-        initialPayment,
-        !isPurchase && hasPriorBills ? manualOpeningInput.trim() : null,
       );
     } finally {
       setBusy(false);
@@ -409,28 +269,26 @@ export function BillEditorView(props: BillEditorViewProps) {
             Scan
           </button>
         )}
-        {!hasTrackedPayments && (
-          <div className="flex gap-1 bg-[var(--card)] p-1 rounded-full border border-[var(--line)] shrink-0">
-            <button
-              type="button"
-              onClick={() => setBill((b) => ({ ...b, cash: false, rc: false, rv: '' }))}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-                !bill.cash ? 'bg-[var(--ink)] text-[var(--bg)]' : 'text-[var(--mut)]'
-              }`}
-            >
-              Credit
-            </button>
-            <button
-              type="button"
-              onClick={() => setBill((b) => ({ ...b, cash: true, rc: true }))}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-                bill.cash ? 'bg-[var(--ink)] text-[var(--bg)]' : 'text-[var(--mut)]'
-              }`}
-            >
-              Cash
-            </button>
-          </div>
-        )}
+        <div className="flex gap-1 bg-[var(--card)] p-1 rounded-full border border-[var(--line)] shrink-0">
+          <button
+            type="button"
+            onClick={() => setBill((b) => ({ ...b, cash: false, rc: false, rv: '' }))}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+              !bill.cash ? 'bg-[var(--ink)] text-[var(--bg)]' : 'text-[var(--mut)]'
+            }`}
+          >
+            Credit
+          </button>
+          <button
+            type="button"
+            onClick={() => setBill((b) => ({ ...b, cash: true, rc: true }))}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+              bill.cash ? 'bg-[var(--ink)] text-[var(--bg)]' : 'text-[var(--mut)]'
+            }`}
+          >
+            Cash
+          </button>
+        </div>
       </div>
 
       {/* Invoice / Bill Header */}
@@ -645,21 +503,8 @@ export function BillEditorView(props: BillEditorViewProps) {
         </button>
       </div>
 
-      {/* Totals & Payment Recording */}
+      {/* Totals */}
       <div className="glass-card rounded-[22px] p-4 space-y-3 mb-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[var(--mut)]">Payment summary</span>
-          {!isPurchase && (
-            <span
-              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${paymentStatusBadgeClass(
-                liveStatus,
-              )}`}
-            >
-              {paymentStatusLabel(liveStatus)}
-            </span>
-          )}
-        </div>
-
         <label className="block">
           <span className="block text-xs font-semibold text-[var(--mut)] mb-1">Total amount ₹</span>
           <input
@@ -671,260 +516,52 @@ export function BillEditorView(props: BillEditorViewProps) {
           />
         </label>
 
-        {hasTrackedPayments && existingPaymentSummary ? (
-          <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3 space-y-2">
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <span className="text-[var(--mut)] block">Confirmed paid</span>
-                <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                  {M(existingPaymentSummary.confirmedPaid)}
-                </span>
-              </div>
-              <div>
-                <span className="text-[var(--mut)] block">Recorded entries</span>
-                <span className="font-bold">{existingPaymentSummary.payments.length}</span>
-              </div>
-            </div>
-            {existingPaymentSummary.pendingCheque > 0 && (
-              <div className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                Pending cheques: {M(existingPaymentSummary.pendingCheque)}
-              </div>
-            )}
-            <p className="text-[11px] text-[var(--mut)]">
-              Previous payments are preserved separately and cannot be overwritten here.
-            </p>
-            {onManagePayments && (
-              <button
-                type="button"
-                onClick={() => onManagePayments(initial)}
-                className="w-full py-2 rounded-full text-xs font-bold border border-[var(--acc)] text-[var(--acc)] bg-[var(--card)] cursor-pointer"
-              >
-                Manage / add payments
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <label className="flex items-center gap-2 text-sm font-semibold">
-              <input
-                type="checkbox"
-                checked={bill.cash || bill.rc}
-                disabled={bill.cash}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setBill((b) => ({
-                    ...b,
-                    rc: checked,
-                    rv: checked && !b.rv ? effectiveTotal.toFixed(2) : b.rv,
-                  }));
-                }}
-                className="w-4 h-4 accent-[var(--acc)]"
-              />
-              {isPurchase ? 'Paid' : 'Amount paid / received'}
-            </label>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input
+            type="checkbox"
+            checked={bill.cash || bill.rc}
+            disabled={bill.cash}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setBill((b) => ({
+                ...b,
+                rc: checked,
+                rv: checked && !b.rv ? effectiveTotal.toFixed(2) : b.rv,
+              }));
+            }}
+            className="w-4 h-4 accent-[var(--acc)]"
+          />
+          {isPurchase ? 'Paid' : 'Received'}
+        </label>
 
-            {(bill.cash || bill.rc) && (
-              <div className="space-y-2.5">
-                <input
-                  value={bill.cash ? effectiveTotal.toFixed(2) : bill.rv}
-                  readOnly={bill.cash}
-                  inputMode="decimal"
-                  aria-label="Received amount"
-                  placeholder="Enter amount received"
-                  onChange={(e) => setBill((b) => ({ ...b, rv: e.target.value }))}
-                  className="field-input"
-                />
-
-                {!isPurchase && (
-                  <div className="space-y-2.5 rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3">
-                    <div>
-                      <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1.5">
-                        Payment method
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {PAYMENT_METHODS.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => {
-                              setPayMethod(m);
-                              setBill((b) => ({ ...b, pay: m }));
-                            }}
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
-                              payMethod === m
-                                ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
-                                : 'bg-[var(--card)] text-[var(--mut)] border-[var(--line)]'
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className={payMethod === 'Cheque' ? 'grid grid-cols-2 gap-2' : ''}>
-                      <label className="block">
-                        <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                          {payMethod === 'Cheque' ? 'Recording date' : 'Payment date'}
-                        </span>
-                        <input
-                          type="date"
-                          value={payDate}
-                          onChange={(e) => setPayDate(e.target.value)}
-                          className="field-input text-xs py-2"
-                        />
-                      </label>
-                      {payMethod === 'Cheque' && (
-                        <label className="block">
-                          <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                            Cheque date
-                          </span>
-                          <input
-                            type="date"
-                            value={chqDate}
-                            onChange={(e) => setChqDate(e.target.value)}
-                            className="field-input text-xs py-2"
-                          />
-                        </label>
-                      )}
-                    </div>
-
-                    {(payMethod === 'UPI' || payMethod === 'Bank Transfer' || payMethod === 'Other') && (
-                      <label className="block">
-                        <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                          {payMethod === 'UPI'
-                            ? 'UPI transaction / UTR ID'
-                            : payMethod === 'Bank Transfer'
-                              ? 'Transaction / Reference ID'
-                              : 'Reference (optional)'}
-                        </span>
-                        <input
-                          value={payRef}
-                          onChange={(e) => setPayRef(e.target.value)}
-                          placeholder="Optional reference number"
-                          className="field-input text-xs py-2"
-                        />
-                      </label>
-                    )}
-
-                    {payMethod === 'Cheque' && (
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="block">
-                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                              Cheque no. *
-                            </span>
-                            <input
-                              value={chqNo}
-                              onChange={(e) => setChqNo(e.target.value)}
-                              placeholder="Cheque number"
-                              className="field-input text-xs py-2"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                              Bank name *
-                            </span>
-                            <input
-                              value={chqBank}
-                              onChange={(e) => setChqBank(e.target.value)}
-                              placeholder="Bank name"
-                              className="field-input text-xs py-2"
-                            />
-                          </label>
-                        </div>
-                        <div className="flex gap-1.5">
-                          {(['pending', 'cleared'] as const).map((st) => (
-                            <button
-                              key={st}
-                              type="button"
-                              onClick={() => setChqStatus(st)}
-                              className={`flex-1 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
-                                chqStatus === st
-                                  ? 'bg-indigo-600 text-white border-indigo-600'
-                                  : 'bg-[var(--card)] text-[var(--mut)] border-[var(--line)]'
-                              }`}
-                            >
-                              {st === 'pending' ? 'Pending (uncleared)' : 'Cleared'}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <label className="block">
-                      <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
-                        {payMethod === 'Cheque' ? 'Cheque remarks' : 'Payment remarks (optional)'}
-                      </span>
-                      <input
-                        value={payRemarks}
-                        onChange={(e) => setPayRemarks(e.target.value)}
-                        placeholder="Add note"
-                        className="field-input text-xs py-2"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
+        {(bill.cash || bill.rc) && (
+          <input
+            value={bill.cash ? effectiveTotal.toFixed(2) : bill.rv}
+            readOnly={bill.cash}
+            inputMode="decimal"
+            aria-label="Received amount"
+            placeholder="Enter amount received"
+            onChange={(e) => setBill((b) => ({ ...b, rv: e.target.value }))}
+            className="field-input"
+          />
         )}
 
         {!isPurchase && (
-          <div className="space-y-2.5">
-            <label className="block">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="text-xs font-semibold text-[var(--mut)]">
-                  {hasPriorBills ? 'Previous due ₹' : 'Opening / Previous due ₹'}
-                </span>
-                {hasPriorBills && (
-                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    Auto-updated from previous bills
-                  </span>
-                )}
-              </div>
-              <input
-                value={hasPriorBills ? (livePrevAmount ? String(livePrevAmount) : '0') : bill.prev}
-                readOnly={hasPriorBills}
-                inputMode="decimal"
-                onChange={(e) => {
-                  if (!hasPriorBills) {
-                    setBill((b) => ({ ...b, prev: e.target.value }));
-                  }
-                }}
-                className={`field-input ${hasPriorBills ? 'opacity-80 cursor-default' : ''}`}
-              />
-            </label>
-            {hasPriorBills && (
-              <label className="block">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs font-semibold text-[var(--mut)]">
-                    Manual opening / previous due ₹
-                  </span>
-                  <span className="text-[10px] font-medium text-[var(--mut)]">
-                    Synced to all bills &amp; receipts
-                  </span>
-                </div>
-                <input
-                  value={manualOpeningInput}
-                  inputMode="decimal"
-                  placeholder="0"
-                  onChange={(e) => setManualOpeningInput(e.target.value)}
-                  className="field-input"
-                />
-              </label>
-            )}
-          </div>
+          <label className="block">
+            <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
+              Previous due ₹
+            </span>
+            <input
+              value={bill.prev}
+              inputMode="decimal"
+              onChange={(e) => setBill((b) => ({ ...b, prev: e.target.value }))}
+              className="field-input"
+            />
+          </label>
         )}
 
-        {!isPurchase && (
-          <div className="flex justify-between text-xs font-semibold text-[var(--mut)] pt-1 border-t border-[var(--line)]">
-            <span>Remaining on this bill</span>
-            <span>{M(billOnlyBalance)}</span>
-          </div>
-        )}
         <div className="flex justify-between font-bold text-base pt-1 border-t border-[var(--line)]">
-          <span>{isPurchase ? 'Balance due' : 'Total balance due'}</span>
+          <span>Balance due</span>
           <span>{M(balanceDue)}</span>
         </div>
       </div>

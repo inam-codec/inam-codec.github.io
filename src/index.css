@@ -151,46 +151,6 @@
   }
 }
 
-@keyframes receiptPrintUp {
-  0% {
-    transform: translateY(108%);
-    opacity: 0.94;
-  }
-  18% {
-    transform: translateY(82%);
-  }
-  34% {
-    transform: translateY(66%);
-  }
-  52% {
-    transform: translateY(42%);
-  }
-  68% {
-    transform: translateY(24%);
-  }
-  84% {
-    transform: translateY(7%);
-  }
-  94% {
-    transform: translateY(-2%);
-  }
-  100% {
-    transform: translateY(0%);
-    opacity: 1;
-  }
-}
-
-@keyframes printerLed {
-  0%, 100% {
-    opacity: 1;
-    box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
-  }
-  50% {
-    opacity: 0.55;
-    box-shadow: 0 0 3px rgba(52, 211, 153, 0.4);
-  }
-}
-
 .anim-rise {
   animation: riseIn 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -203,21 +163,10 @@
   animation: popIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.anim-receipt-print {
-  animation: receiptPrintUp 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform;
-}
-
-.anim-printer-led {
-  animation: printerLed 1.4s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .anim-rise,
   .anim-sheet,
-  .anim-pop,
-  .anim-receipt-print,
-  .anim-printer-led {
+  .anim-pop {
     animation: none !important;
   }
 }

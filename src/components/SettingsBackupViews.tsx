@@ -269,16 +269,6 @@ export function validateBackupJson(rawText: string): BackupPayload | null {
       suppliers: (j.suppliers || []) as BackupPayload['suppliers'],
       purchases: cleanBills((j.purchases || []) as unknown[]) as BackupPayload['purchases'],
       pnl: (j.pnl || {}) as BackupPayload['pnl'],
-      customerPayments: Array.isArray(j.customerPayments)
-        ? (j.customerPayments.filter(
-            (p) =>
-              p &&
-              typeof p === 'object' &&
-              str((p as Record<string, unknown>).id) &&
-              str((p as Record<string, unknown>).billId) &&
-              num((p as Record<string, unknown>).amount),
-          ) as BackupPayload['customerPayments'])
-        : [],
     };
   } catch {
     return null;
@@ -303,7 +293,6 @@ export function BackupView({ snapshot, onRestore, onBack, onToast }: BackupViewP
       suppliers: snapshot.suppliers,
       purchases: snapshot.purchases,
       pnl: snapshot.pnl,
-      customerPayments: snapshot.customerPayments,
     };
     downloadBlob(`billing-backup-${todayIso()}.json`, JSON.stringify(payload));
     onToast('Backup saved. Keep the file somewhere safe.');
