@@ -5,6 +5,7 @@ import {
   Download,
   FileText,
   Pencil,
+  SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -29,6 +30,10 @@ import { buildCsvBlob, downloadBlob, M, nice, R } from '../lib/format';
 interface PaymentHistoryViewProps {
   sales: BillRecord[];
   customerPayments: CustomerPayment[];
+  title?: string;
+  initialStatusFilter?: 'all' | 'confirmed' | 'pending' | 'bounced';
+  initialBillId?: string;
+  readOnly?: boolean;
   onEditPayment: (payment: CustomerPayment, bill: BillRecord) => void;
   onDeletePayment: (payment: CustomerPayment) => Promise<void>;
   onUpdateChequeStatus: (payment: CustomerPayment, status: ChequeStatus) => Promise<void>;
@@ -41,6 +46,10 @@ interface PaymentHistoryViewProps {
 export function PaymentHistoryView({
   sales,
   customerPayments,
+  title = 'Payment history',
+  initialStatusFilter = 'all',
+  initialBillId,
+  readOnly = false,
   onEditPayment,
   onDeletePayment,
   onUpdateChequeStatus,
@@ -53,10 +62,11 @@ export function PaymentHistoryView({
   const [viewMode, setViewMode] = useState<'daily' | 'list'>('daily');
   const [methodFilter, setMethodFilter] = useState<'All' | PaymentMethod>('All');
   const [statusFilter, setStatusFilter] = useState<'all' | 'confirmed' | 'pending' | 'bounced'>(
-    'all',
+    initialStatusFilter,
   );
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -66,9 +76,16 @@ export function PaymentHistoryView({
     return map;
   }, [sales]);
 
+  const activeFilterCount =
+    (methodFilter !== 'All' ? 1 : 0) +
+    (statusFilter !== initialStatusFilter ? 1 : 0) +
+    (fromDate ? 1 : 0) +
+    (toDate ? 1 : 0);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sortPaymentsNewestFirst(customerPayments).filter((p) => {
+      if (initialBillId && p.billId !== initialBillId) return false;
       if (methodFilter !== 'All' && p.method !== methodFilter) return false;
       if (statusFilter === 'confirmed' && !isConfirmedPayment(p)) return false;
       if (statusFilter === 'pending' && !(p.method === 'Cheque' && p.chequeStatus === 'pending')) {
@@ -85,7 +102,7 @@ export function PaymentHistoryView({
       }
       return true;
     });
-  }, [customerPayments, query, methodFilter, statusFilter, fromDate, toDate]);
+  }, [customerPayments, initialBillId, query, methodFilter, statusFilter, fromDate, toDate]);
 
   const totals = useMemo(() => {
     let confirmed = 0;
@@ -135,20 +152,25 @@ export function PaymentHistoryView({
 
   return (
     <section className="pb-16 anim-rise">
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex items-center gap-3 mb-3">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="w-11 h-11 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--card)] cursor-pointer shrink-0"
+          className="w-10 h-10 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--card)] cursor-pointer shrink-0"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-xl font-bold flex-1 truncate">Payment history</h2>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold truncate leading-tight">{title}</h2>
+          {readOnly && (
+            <div className="text-[11px] font-medium text-[var(--mut)]">View-only history</div>
+          )}
+        </div>
         <button
           type="button"
           onClick={exportCsv}
-          className="px-3.5 py-2 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer flex items-center gap-1.5 shrink-0"
+          className="px-3 py-1.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer flex items-center gap-1.5 shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
           CSV
@@ -156,114 +178,169 @@ export function PaymentHistoryView({
       </div>
 
       {/* Summary strip */}
-      <div className="grid grid-cols-2 gap-2.5 mb-3">
-        <div className="glass-card rounded-[20px] p-3.5">
-          <div className="text-[11px] font-medium text-[var(--mut)]">Confirmed collected</div>
-          <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
-            {M(totals.confirmed)}
+      {readOnly && initialStatusFilter === 'pending' ? (
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <div className="glass-card rounded-[18px] p-3">
+            <div className="text-[11px] font-medium text-[var(--mut)]">Pending amount</div>
+            <div className="text-lg font-bold text-indigo-700 dark:text-indigo-300 mt-0.5">
+              {M(totals.pending)}
+            </div>
           </div>
-          <div className="text-[11px] text-[var(--mut)]">{filtered.length} entries</div>
-        </div>
-        <div className="glass-card rounded-[20px] p-3.5">
-          <div className="text-[11px] font-medium text-[var(--mut)]">Pending cheques</div>
-          <div className="text-lg font-bold text-indigo-700 dark:text-indigo-300 mt-0.5">
-            {M(totals.pending)}
+          <div className="glass-card rounded-[18px] p-3">
+            <div className="text-[11px] font-medium text-[var(--mut)]">Pending entries</div>
+            <div className="text-lg font-bold mt-0.5">{filtered.length}</div>
           </div>
-          <div className="text-[11px] text-[var(--mut)]">Excluded until cleared</div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <div className="glass-card rounded-[18px] p-3">
+            <div className="text-[11px] font-medium text-[var(--mut)]">Confirmed collected</div>
+            <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+              {M(totals.confirmed)}
+            </div>
+            <div className="text-[10px] text-[var(--mut)]">{filtered.length} entries</div>
+          </div>
+          <div className="glass-card rounded-[18px] p-3">
+            <div className="text-[11px] font-medium text-[var(--mut)]">Pending cheques</div>
+            <div className="text-lg font-bold text-indigo-700 dark:text-indigo-300 mt-0.5">
+              {M(totals.pending)}
+            </div>
+            <div className="text-[10px] text-[var(--mut)]">Excluded until cleared</div>
+          </div>
+        </div>
+      )}
 
-      {/* Search & Filters */}
-      <div className="glass-card rounded-[22px] p-3.5 space-y-2.5 mb-3">
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search customer, bill no., UTR or cheque no."
-          aria-label="Search payments"
-          className="field-input"
-        />
-
-        <div className="flex flex-wrap gap-1.5">
-          {(['All', ...PAYMENT_METHODS] as const).map((m) => (
+      {/* Compact Search & Collapsible Filters */}
+      <div className="space-y-2 mb-3">
+        <div className="flex items-center gap-2">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search customer, bill no., UTR or cheque"
+            aria-label="Search payments"
+            className="field-input flex-1"
+          />
+          {!readOnly && (
             <button
-              key={m}
               type="button"
-              onClick={() => setMethodFilter(m)}
-              className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
-                methodFilter === m
+              onClick={() => setFiltersOpen((o) => !o)}
+              aria-expanded={filtersOpen}
+              className={`px-3 py-2.5 rounded-full text-xs font-semibold border flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+                filtersOpen || activeFilterCount > 0
                   ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
-                  : 'bg-[var(--bg)] text-[var(--mut)] border-[var(--line)]'
+                  : 'glass-card text-[var(--ink)]'
               }`}
             >
-              {m}
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
-          ))}
+          )}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ['all', 'All statuses'],
-              ['confirmed', 'Confirmed'],
-              ['pending', 'Pending cheque'],
-              ['bounced', 'Bounced'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setStatusFilter(k)}
-              className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
-                statusFilter === k
-                  ? 'bg-[var(--acc)] text-[var(--on)] border-[var(--acc)]'
-                  : 'bg-[var(--bg)] text-[var(--mut)] border-[var(--line)]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {!readOnly && filtersOpen && (
+          <div className="glass-card rounded-[20px] p-3.5 space-y-2.5 anim-rise">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--mut)] mb-1.5">
+                Method
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['All', ...PAYMENT_METHODS] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMethodFilter(m)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                      methodFilter === m
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'bg-[var(--bg)] text-[var(--mut)] border-[var(--line)]'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <label>
-            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">From</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="field-input text-xs py-2"
-            />
-          </label>
-          <label>
-            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">To</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="field-input text-xs py-2"
-            />
-          </label>
-        </div>
-        {(fromDate || toDate || query || methodFilter !== 'All' || statusFilter !== 'all') && (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              setMethodFilter('All');
-              setStatusFilter('all');
-              setFromDate('');
-              setToDate('');
-            }}
-            className="text-xs font-semibold text-[var(--acc)] cursor-pointer"
-          >
-            Clear filters
-          </button>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--mut)] mb-1.5">
+                Status
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['confirmed', 'Confirmed'],
+                    ['pending', 'Pending cheque'],
+                    ['bounced', 'Bounced'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setStatusFilter(k)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                      statusFilter === k
+                        ? 'bg-[var(--acc)] text-[var(--on)] border-[var(--acc)]'
+                        : 'bg-[var(--bg)] text-[var(--mut)] border-[var(--line)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--mut)] mb-1">
+                  From
+                </span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="field-input text-xs py-2"
+                />
+              </label>
+              <label>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--mut)] mb-1">
+                  To
+                </span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="field-input text-xs py-2"
+                />
+              </label>
+            </div>
+
+            {(fromDate ||
+              toDate ||
+              query ||
+              methodFilter !== 'All' ||
+              statusFilter !== initialStatusFilter) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setMethodFilter('All');
+                  setStatusFilter(initialStatusFilter);
+                  setFromDate('');
+                  setToDate('');
+                }}
+                className="text-xs font-semibold text-[var(--acc)] cursor-pointer"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
         )}
       </div>
 
       {/* View Toggle: Day-by-Day vs All Entries */}
-      <div className="flex gap-2 mb-3">
+      <div className="flex gap-1.5 mb-3">
         <button
           type="button"
           onClick={() => setViewMode('daily')}
@@ -296,13 +373,15 @@ export function PaymentHistoryView({
           const armed = confirmDeleteId === p.id;
           const isBusy = busyId === p.id;
           const confirmed = isConfirmedPayment(p);
+          const showReceiptBtn = Boolean(bill && confirmed);
+          const showManageBtns = !readOnly;
           return (
             <div key={p.id} className="glass-card rounded-[20px] p-3.5 space-y-2">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-bold text-sm truncate">{p.customerName}</div>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    {bill ? (
+                    {bill && !readOnly ? (
                       <button
                         type="button"
                         onClick={() => onOpenBill(bill)}
@@ -311,7 +390,9 @@ export function PaymentHistoryView({
                         {p.billNo || 'Bill'}
                       </button>
                     ) : (
-                      <span className="text-[11px] text-[var(--mut)]">{p.billNo}</span>
+                      <span className="text-[11px] font-semibold text-[var(--mut)]">
+                        {p.billNo}
+                      </span>
                     )}
                     <span className="text-[11px] text-[var(--mut)]">· {nice(p.date)}</span>
                     <span
@@ -349,91 +430,95 @@ export function PaymentHistoryView({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                {bill && confirmed && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onViewReceipt(p, bill)}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--sky)]/60 text-[var(--ink)] border border-[var(--line)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <FileText className="w-3 h-3" />
-                    Receipt
-                  </button>
-                )}
-                {p.method === 'Cheque' && p.chequeStatus === 'pending' && (
-                  <>
+              {(showReceiptBtn || showManageBtns) && (
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  {showReceiptBtn && bill && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => onViewReceipt(p, bill)}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--sky)]/60 text-[var(--ink)] border border-[var(--line)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileText className="w-3 h-3" />
+                      Receipt
+                    </button>
+                  )}
+                  {showManageBtns && p.method === 'Cheque' && p.chequeStatus === 'pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyId(p.id);
+                          try {
+                            await onUpdateChequeStatus(p, 'cleared');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Mark cleared
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyId(p.id);
+                          try {
+                            await onUpdateChequeStatus(p, 'bounced');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Bounced
+                      </button>
+                    </>
+                  )}
+                  {showManageBtns && bill && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => onEditPayment(p, bill)}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-full border border-[var(--line)] bg-[var(--card)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit
+                    </button>
+                  )}
+                  {showManageBtns && (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={async () => {
+                        if (!armed) {
+                          setConfirmDeleteId(p.id);
+                          return;
+                        }
                         setBusyId(p.id);
                         try {
-                          await onUpdateChequeStatus(p, 'cleared');
+                          setConfirmDeleteId(null);
+                          await onDeletePayment(p);
                         } finally {
                           setBusyId(null);
                         }
                       }}
-                      className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
+                        armed
+                          ? 'border-[var(--err)] bg-[var(--err)] text-white'
+                          : 'border-[var(--line)] text-[var(--err)] bg-[var(--card)]'
+                      }`}
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Mark cleared
+                      <Trash2 className="w-3 h-3" />
+                      {armed ? 'Confirm' : 'Delete'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={async () => {
-                        setBusyId(p.id);
-                        try {
-                          await onUpdateChequeStatus(p, 'bounced');
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Bounced
-                    </button>
-                  </>
-                )}
-                {bill && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onEditPayment(p, bill)}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-full border border-[var(--line)] bg-[var(--card)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    Edit
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={async () => {
-                    if (!armed) {
-                      setConfirmDeleteId(p.id);
-                      return;
-                    }
-                    setBusyId(p.id);
-                    try {
-                      setConfirmDeleteId(null);
-                      await onDeletePayment(p);
-                    } finally {
-                      setBusyId(null);
-                    }
-                  }}
-                  className={`text-xs font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
-                    armed
-                      ? 'border-[var(--err)] bg-[var(--err)] text-white'
-                      : 'border-[var(--line)] text-[var(--err)] bg-[var(--card)]'
-                  }`}
-                >
-                  <Trash2 className="w-3 h-3" />
-                  {armed ? 'Confirm' : 'Delete'}
-                </button>
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         };
@@ -459,8 +544,10 @@ export function PaymentHistoryView({
                     <div>
                       <div className="font-bold text-sm">{nice(group.date)}</div>
                       <div className="text-[11px] text-[var(--mut)]">
-                        {group.count} payment{group.count === 1 ? '' : 's'} · Running total{' '}
-                        {M(group.cumulativeConfirmed)}
+                        {group.count} payment{group.count === 1 ? '' : 's'}
+                        {group.cumulativeConfirmed > 0
+                          ? ` · Running total ${M(group.cumulativeConfirmed)}`
+                          : ''}
                       </div>
                     </div>
                     <div className="text-right shrink-0">

@@ -201,6 +201,12 @@ function BillingApp() {
     payment: CustomerPayment | null;
     bill: BillRecord | null;
   }>({ open: false, payment: null, bill: null });
+  const [paymentHistoryConfig, setPaymentHistoryConfig] = useState<{
+    title?: string;
+    initialStatusFilter?: 'all' | 'confirmed' | 'pending' | 'bounced';
+    initialBillId?: string;
+    readOnly?: boolean;
+  }>({});
 
   useEffect(() => {
     activeBillRef.current = activeBill;
@@ -1544,12 +1550,30 @@ function BillingApp() {
           onScanBill={() => setScanModal({ open: true, defaultMode: 'auto' })}
           onEditSale={(s) => openSaleEditor(s)}
           onRecordPayment={(s) => setPaymentModal({ open: true, bill: s, editing: null })}
-          onOpenSalePayments={(s) => {
-            previewSaleRef.current = s;
-            setPreviewSale(s);
-            goScreen('inv');
+          onOpenSalePayments={(s, mode) => {
+            setPaymentHistoryConfig({
+              title:
+                mode === 'pending'
+                  ? `Pending · ${s.pre}${s.no}`
+                  : `Paid history · ${s.pre}${s.no}`,
+              initialStatusFilter: mode === 'pending' ? 'pending' : 'all',
+              initialBillId: s.id,
+              readOnly: true,
+            });
+            goScreen('paymentHistory');
           }}
-          onOpenPaymentHistory={() => goScreen('paymentHistory')}
+          onOpenPaymentHistory={() => {
+            setPaymentHistoryConfig({});
+            goScreen('paymentHistory');
+          }}
+          onOpenPendingHistory={() => {
+            setPaymentHistoryConfig({
+              title: 'Pending cheque history',
+              initialStatusFilter: 'pending',
+              readOnly: true,
+            });
+            goScreen('paymentHistory');
+          }}
           onDownloadSale={(s) => void downloadSaleFromList(s)}
           onShareSale={(s) => void shareSaleFromList(s)}
           onMoreSale={openSaleMoreSheet}
@@ -1779,8 +1803,13 @@ function BillingApp() {
 
       {screen === 'paymentHistory' && (
         <PaymentHistoryView
+          key={`${paymentHistoryConfig.initialBillId || 'all'}-${paymentHistoryConfig.initialStatusFilter || 'all'}-${paymentHistoryConfig.readOnly ? 'ro' : 'rw'}`}
           sales={data.sales}
           customerPayments={data.customerPayments}
+          title={paymentHistoryConfig.title}
+          initialStatusFilter={paymentHistoryConfig.initialStatusFilter}
+          initialBillId={paymentHistoryConfig.initialBillId}
+          readOnly={paymentHistoryConfig.readOnly}
           onEditPayment={(payment, bill) =>
             setPaymentModal({ open: true, bill, editing: payment })
           }

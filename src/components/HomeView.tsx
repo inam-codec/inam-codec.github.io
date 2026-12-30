@@ -48,9 +48,10 @@ interface HomeViewProps {
   onNewSale: () => void;
   onScanBill?: () => void;
   onEditSale: (s: BillRecord) => void;
-  onOpenSalePayments: (s: BillRecord) => void;
+  onOpenSalePayments: (s: BillRecord, mode?: 'all' | 'pending') => void;
   onRecordPayment: (s: BillRecord) => void;
   onOpenPaymentHistory: () => void;
+  onOpenPendingHistory: () => void;
   onDownloadSale: (s: BillRecord) => void;
   onShareSale: (s: BillRecord) => void;
   onMoreSale: (s: BillRecord) => void;
@@ -87,6 +88,7 @@ export function HomeView(props: HomeViewProps) {
     onOpenSalePayments,
     onRecordPayment,
     onOpenPaymentHistory,
+    onOpenPendingHistory,
     onDownloadSale,
     onShareSale,
     onMoreSale,
@@ -106,6 +108,7 @@ export function HomeView(props: HomeViewProps) {
 
   const [txQuery, setTxQuery] = useState('');
   const [partyQuery, setPartyQuery] = useState('');
+  const [homeDrawer, setHomeDrawer] = useState<'none' | 'due' | 'recent'>('none');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openSubMenu, setOpenSubMenu] = useState<string | null>(null);
   const [partySelectMode, setPartySelectMode] = useState(false);
@@ -295,12 +298,12 @@ export function HomeView(props: HomeViewProps) {
           {financials.totalPendingCheques > 0 && (
             <button
               type="button"
-              onClick={onOpenPaymentHistory}
+              onClick={onOpenPendingHistory}
               className="w-full glass-card rounded-[14px] px-3 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer border-indigo-500/30"
             >
               <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
                 {financials.pendingChequeCount} pending cheque
-                {financials.pendingChequeCount === 1 ? '' : 's'} awaiting clearance
+                {financials.pendingChequeCount === 1 ? '' : 's'} · View history
               </span>
               <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
                 {rs(financials.totalPendingCheques)}
@@ -355,93 +358,6 @@ export function HomeView(props: HomeViewProps) {
       {/* Transactions Tab */}
       {homeTab === 'tx' && (
         <div className="anim-rise space-y-2">
-          {/* Customers with Outstanding Balances */}
-          {financials.customersWithBalance.length > 0 && (
-            <details className="glass-card rounded-[18px] px-3.5 py-2.5">
-              <summary className="text-xs font-bold flex items-center justify-between cursor-pointer list-none">
-                <span>
-                  Customers with outstanding balances ({financials.customersWithBalance.length})
-                </span>
-                <span className="text-rose-700 dark:text-rose-300">
-                  {rs(financials.totalOutstandingBalance)}
-                </span>
-              </summary>
-              <div className="mt-2 space-y-1.5">
-                {financials.customersWithBalance.slice(0, 6).map((c) => (
-                  <button
-                    key={c.name}
-                    type="button"
-                    onClick={() => onOpenStatement(c.name)}
-                    className="w-full text-left rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">{c.name}</div>
-                      <div className="text-[10px] text-[var(--mut)]">
-                        {c.unpaidCount > 0 ? `${c.unpaidCount} unpaid` : ''}
-                        {c.unpaidCount > 0 && c.partialCount > 0 ? ' · ' : ''}
-                        {c.partialCount > 0 ? `${c.partialCount} partial` : ''}
-                      </div>
-                    </div>
-                    <span className="text-xs font-bold text-rose-700 dark:text-rose-300 shrink-0">
-                      {M(c.outstanding)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
-
-          {/* Recent Customer Payments */}
-          {financials.recentPayments.length > 0 && (
-            <details className="glass-card rounded-[18px] px-3.5 py-2.5">
-              <summary className="text-xs font-bold flex items-center justify-between cursor-pointer list-none">
-                <span>Recent customer payments</span>
-                <span className="text-[var(--acc)]">View</span>
-              </summary>
-              <div className="mt-2 space-y-1.5">
-                {financials.recentPayments.map((p) => (
-                  <div
-                    key={p.id}
-                    className="rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">{p.customerName}</div>
-                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                        <span className="text-[10px] text-[var(--mut)]">
-                          {nice(p.date)} · {p.billNo}
-                        </span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${paymentMethodBadgeClass(
-                            p.method,
-                          )}`}
-                        >
-                          {p.method}
-                        </span>
-                        {p.method === 'Cheque' && (
-                          <span
-                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${chequeStatusBadgeClass(
-                              p.chequeStatus,
-                            )}`}
-                          >
-                            {chequeStatusLabel(p.chequeStatus)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span className="text-xs font-bold shrink-0">{M(p.amount)}</span>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={onOpenPaymentHistory}
-                  className="w-full py-1 text-xs font-bold text-[var(--acc)] cursor-pointer"
-                >
-                  View all payments
-                </button>
-              </div>
-            </details>
-          )}
-
           <input
             type="search"
             value={txQuery}
@@ -450,6 +366,128 @@ export function HomeView(props: HomeViewProps) {
             aria-label="Search transactions"
             className="field-input"
           />
+
+          {/* Compact single-row quick summary toggle */}
+          {(financials.customersWithBalance.length > 0 || financials.recentPayments.length > 0) && (
+            <div className="space-y-1.5">
+              <div className="flex gap-1.5">
+                {financials.customersWithBalance.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHomeDrawer((d) => (d === 'due' ? 'none' : 'due'))}
+                    className={`flex-1 py-1.5 px-2.5 rounded-full text-[11px] font-semibold border flex items-center justify-between gap-1 cursor-pointer transition ${
+                      homeDrawer === 'due'
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'glass-card text-[var(--mut)]'
+                    }`}
+                  >
+                    <span className="truncate">
+                      Due parties ({financials.customersWithBalance.length})
+                    </span>
+                    <span
+                      className={`shrink-0 font-bold ${
+                        homeDrawer === 'due'
+                          ? 'text-[var(--bg)]'
+                          : 'text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {homeDrawer === 'due' ? '−' : rs(financials.totalOutstandingBalance)}
+                    </span>
+                  </button>
+                )}
+                {financials.recentPayments.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHomeDrawer((d) => (d === 'recent' ? 'none' : 'recent'))}
+                    className={`flex-1 py-1.5 px-2.5 rounded-full text-[11px] font-semibold border flex items-center justify-between gap-1 cursor-pointer transition ${
+                      homeDrawer === 'recent'
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'glass-card text-[var(--mut)]'
+                    }`}
+                  >
+                    <span className="truncate">Recent payments</span>
+                    <span
+                      className={`shrink-0 font-bold ${
+                        homeDrawer === 'recent' ? 'text-[var(--bg)]' : 'text-[var(--acc)]'
+                      }`}
+                    >
+                      {homeDrawer === 'recent' ? '−' : financials.recentPayments.length}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {homeDrawer === 'due' && financials.customersWithBalance.length > 0 && (
+                <div className="glass-card rounded-[18px] p-2.5 space-y-1.5 anim-rise">
+                  {financials.customersWithBalance.slice(0, 6).map((c) => (
+                    <button
+                      key={c.name}
+                      type="button"
+                      onClick={() => onOpenStatement(c.name)}
+                      className="w-full text-left rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">{c.name}</div>
+                        <div className="text-[10px] text-[var(--mut)]">
+                          {c.unpaidCount > 0 ? `${c.unpaidCount} unpaid` : ''}
+                          {c.unpaidCount > 0 && c.partialCount > 0 ? ' · ' : ''}
+                          {c.partialCount > 0 ? `${c.partialCount} partial` : ''}
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                        {M(c.outstanding)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {homeDrawer === 'recent' && financials.recentPayments.length > 0 && (
+                <div className="glass-card rounded-[18px] p-2.5 space-y-1.5 anim-rise">
+                  {financials.recentPayments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">{p.customerName}</div>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          <span className="text-[10px] text-[var(--mut)]">
+                            {nice(p.date)} · {p.billNo}
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${paymentMethodBadgeClass(
+                              p.method,
+                            )}`}
+                          >
+                            {p.method}
+                          </span>
+                          {p.method === 'Cheque' && (
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${chequeStatusBadgeClass(
+                                p.chequeStatus,
+                              )}`}
+                            >
+                              {chequeStatusLabel(p.chequeStatus)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold shrink-0">{M(p.amount)}</span>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={onOpenPaymentHistory}
+                    className="w-full py-1 text-xs font-bold text-[var(--acc)] cursor-pointer"
+                  >
+                    View all payments
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-col gap-2">
             {filteredSales.map((s) => {
               const summary = computeBillPaymentSummary(s, customerPayments);
@@ -485,7 +523,7 @@ export function HomeView(props: HomeViewProps) {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenSalePayments(s);
+                            onOpenSalePayments(s, 'all');
                           }}
                           className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 underline cursor-pointer"
                         >
@@ -507,7 +545,7 @@ export function HomeView(props: HomeViewProps) {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onOpenSalePayments(s);
+                              onOpenSalePayments(s, 'pending');
                             }}
                             className="text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold underline cursor-pointer"
                           >
