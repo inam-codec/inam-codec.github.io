@@ -32,6 +32,7 @@ import {
   createNewFirm,
   deleteCustomer,
   deleteFirm,
+  deleteItem,
   deletePurchase,
   deleteSale,
   deleteSupplier,
@@ -1175,6 +1176,18 @@ function BillingApp() {
     }
   };
 
+  const handleDeleteItems = async (ids: string[]) => {
+    if (!user || ids.length === 0) return;
+    try {
+      await Promise.all(ids.map((id) => deleteItem(user.uid, id, activeFirmId)));
+      const idSet = new Set(ids);
+      setData((d) => ({ ...d, items: d.items.filter((p) => !idSet.has(p.id)) }));
+      showToast(ids.length === 1 ? 'Item deleted' : `${ids.length} items deleted`);
+    } catch {
+      showToast('Could not delete item(s). Check your connection.');
+    }
+  };
+
   const handleDownloadFullBackup = () => {
     const payload: BackupPayload = {
       app: 'billing-backup',
@@ -1394,6 +1407,9 @@ function BillingApp() {
           onSaveBill={handleSaveBill}
           onAddPaymentType={handleAddPaymentType}
           onQuickSaveProduct={handleQuickSaveProduct}
+          onDeleteProduct={async (id) => {
+            await handleDeleteItems([id]);
+          }}
           onOpenPartyEditor={(existing, presetName, presetPhone) => {
             setEditingCustomer(existing);
             setPartyPreset({ name: presetName, phone: presetPhone });
@@ -1571,6 +1587,7 @@ function BillingApp() {
               items: d.items.map((p) => (p.id === saved.id ? saved : p)),
             }));
           }}
+          onDeleteItems={handleDeleteItems}
           onBack={() => goBack('home', 'menu')}
           onToast={showToast}
         />

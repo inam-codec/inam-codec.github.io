@@ -27,6 +27,7 @@ interface BillEditorViewProps {
   onSaveBill: (bill: BillRecord, addMore: boolean) => Promise<void>;
   onAddPaymentType: (name: string) => Promise<void>;
   onQuickSaveProduct: (item: Partial<ProductItem> & { name: string }) => Promise<void>;
+  onDeleteProduct?: (id: string) => Promise<void>;
   onOpenPartyEditor: (existing: Customer | null, presetName: string, presetPhone: string) => void;
   onOpenSupplierEditor: (presetName: string, presetPhone: string) => void;
   onScanBill?: () => void;
@@ -47,6 +48,7 @@ export function BillEditorView(props: BillEditorViewProps) {
     onSaveBill,
     onAddPaymentType,
     onQuickSaveProduct,
+    onDeleteProduct,
     onOpenPartyEditor,
     onOpenSupplierEditor,
     onScanBill,
@@ -239,6 +241,7 @@ export function BillEditorView(props: BillEditorViewProps) {
         isPurchase={isPurchase}
         onSave={handleSaveItem}
         onQuickSaveProduct={onQuickSaveProduct}
+        onDeleteProduct={onDeleteProduct}
         onBack={() => setEditingItemIdx(null)}
         onToast={onToast}
       />

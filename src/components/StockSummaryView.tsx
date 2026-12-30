@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   UNITS,
@@ -36,6 +36,7 @@ interface StockSummaryViewProps {
   sales: BillRecord[];
   purchases: BillRecord[];
   onSaveItem: (item: ProductItem) => Promise<void>;
+  onDeleteItems: (ids: string[]) => Promise<void>;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
@@ -46,6 +47,7 @@ export function StockSummaryView({
   sales,
   purchases,
   onSaveItem,
+  onDeleteItems,
   onBack,
   onToast,
 }: StockSummaryViewProps) {
@@ -69,6 +71,12 @@ export function StockSummaryView({
   const [edCat, setEdCat] = useState('');
   const [edOff, setEdOff] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteEdit, setConfirmDeleteEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [busyDelete, setBusyDelete] = useState(false);
 
   const cats = useMemo(
     () => [...new Set(products.map((p) => p.cat).filter(Boolean))].sort(),
@@ -139,6 +147,32 @@ export function StockSummaryView({
     setEdMin(x.p.min || '');
     setEdCat(x.p.cat || '');
     setEdOff(Boolean(x.p.off));
+    setConfirmDeleteEdit(false);
+    setConfirmDeleteId(null);
+  };
+
+  const toggleSelect = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id],
+    );
+  };
+
+  const handleBulkDelete = async () => {
+    if (busyDelete || selectedIds.length === 0) return;
+    if (!confirmBulkDelete) {
+      setConfirmBulkDelete(true);
+      return;
+    }
+    setBusyDelete(true);
+    try {
+      await onDeleteItems(selectedIds);
+      setSelectedIds([]);
+      setConfirmBulkDelete(false);
+      setSelectMode(false);
+    } finally {
+      setBusyDelete(false);
+    }
   };
 
   const handleSave = async () => {
@@ -300,12 +334,37 @@ export function StockSummaryView({
           </label>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || busyDelete}
             onClick={() => void handleSave()}
             className="w-full py-3 rounded-full font-bold bg-[var(--ink)] text-[var(--bg)] cursor-pointer disabled:opacity-60"
           >
             {saving ? 'Saving…' : 'Save item'}
           </button>
+          <button
+            type="button"
+            disabled={saving || busyDelete}
+            onClick={async () => {
+              if (!confirmDeleteEdit) {
+                setConfirmDeleteEdit(true);
+                return;
+              }
+              setBusyDelete(true);
+              try {
+                await onDeleteItems([editing.p.id]);
+                setEditing(null);
+                setConfirmDeleteEdit(false);
+              } finally {
+                setBusyDelete(false);
+              }
+            }}
+            className="w-full py-3 rounded-full text-sm font-semibold border border-[var(--err)] text-[var(--err)] bg-[var(--card)] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
+          >
+            <Trash2 className="w-4 h-4" />
+            {confirmDeleteEdit ? 'Tap again to delete item' : 'Delete item'}
+          </button>
+          <p className="text-[11px] text-[var(--mut)] text-center">
+            Deleting removes it from your items list. Existing bills won&apos;t change.
+          </p>
         </div>
       </section>
     );
@@ -343,7 +402,7 @@ export function StockSummaryView({
   };
 
   return (
-    <section className="pb-12 anim-rise">
+    <section className={`${selectMode ? 'pb-24' : 'pb-12'} anim-rise`}>
       <div className="flex items-center gap-3 mb-4">
         <button
           type="button"
@@ -353,8 +412,40 @@ export function StockSummaryView({
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-xl font-bold">Stock summary</h2>
+        <h2 className="text-xl font-bold flex-1 truncate">Stock summary</h2>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds([]);
+              setConfirmBulkDelete(false);
+              setConfirmDeleteId(null);
+            }}
+            className="px-3.5 py-2 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer shrink-0"
+          >
+            {selectMode ? 'Done' : 'Select'}
+          </button>
+        )}
       </div>
+
+      {selectMode && entries.length > 0 && (
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmBulkDelete(false);
+              const visibleIds = entries.map((x) => x.p.id);
+              const allSelected = visibleIds.every((id) => selectedIds.includes(id));
+              setSelectedIds(allSelected ? [] : visibleIds);
+            }}
+            className="text-xs font-semibold text-[var(--acc)] cursor-pointer"
+          >
+            {entries.every((x) => selectedIds.includes(x.p.id)) ? 'Clear all' : 'Select all'}
+          </button>
+          <span className="text-xs text-[var(--mut)]">{selectedIds.length} selected</span>
+        </div>
+      )}
 
       <div className="flex gap-2 mb-3">
         <button
@@ -467,32 +558,103 @@ export function StockSummaryView({
       </div>
 
       <div className="space-y-2.5">
-        {entries.map((x) => (
-          <div
-            key={x.p.id}
-            onClick={() => openEditor(x)}
-            className="glass-card rounded-[22px] p-4 cursor-pointer"
-          >
-            <div className="flex justify-between items-center gap-2">
-              <span className="font-bold text-sm">{x.p.name}</span>
-              <span className="text-xs text-[var(--mut)]">{x.p.cat || ''}</span>
-            </div>
-            <div className="text-xs text-[var(--mut)] mt-1">
-              Stock value: {M(x.value)} • Stock qty: {sqty(x.p, x.u, x.qty, x.raw)}
-            </div>
-            {x.other > 0 && (
-              <div className="text-[11px] text-[var(--err)] mt-0.5">
-                {x.other} bill line(s) in another unit not counted
+        {entries.map((x) => {
+          const isSelected = selectedIds.includes(x.p.id);
+          const armed = confirmDeleteId === x.p.id;
+          return (
+            <div
+              key={x.p.id}
+              onClick={() => (selectMode ? toggleSelect(x.p.id) : openEditor(x))}
+              className={`glass-card rounded-[22px] p-4 cursor-pointer ${
+                selectMode && isSelected ? 'ring-2 ring-[var(--err)]' : ''
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                {selectMode && (
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelect(x.p.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={`Select ${x.p.name}`}
+                    className="w-4 h-4 mt-0.5 accent-[var(--err)] shrink-0 cursor-pointer"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="font-bold text-sm truncate">{x.p.name}</span>
+                    {x.p.cat && (
+                      <span className="text-xs text-[var(--mut)] shrink-0">{x.p.cat}</span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[var(--mut)] mt-1">
+                    Stock value: {M(x.value)} • Stock qty: {sqty(x.p, x.u, x.qty, x.raw)}
+                  </div>
+                  {x.other > 0 && (
+                    <div className="text-[11px] text-[var(--err)] mt-0.5">
+                      {x.other} bill line(s) in another unit not counted
+                    </div>
+                  )}
+                </div>
+                {!selectMode && (
+                  <button
+                    type="button"
+                    disabled={busyDelete}
+                    aria-label={`Delete ${x.p.name}`}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (!armed) {
+                        setConfirmDeleteId(x.p.id);
+                        return;
+                      }
+                      setBusyDelete(true);
+                      try {
+                        setConfirmDeleteId(null);
+                        await onDeleteItems([x.p.id]);
+                      } finally {
+                        setBusyDelete(false);
+                      }
+                    }}
+                    className={`shrink-0 px-2.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer flex items-center gap-1 disabled:opacity-60 ${
+                      armed
+                        ? 'border-[var(--err)] bg-[var(--err)] text-white'
+                        : 'border-[var(--line)] text-[var(--err)] bg-[var(--card)]'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {armed && <span>Confirm</span>}
+                  </button>
+                )}
               </div>
-            )}
-          </div>
-        ))}
+            </div>
+          );
+        })}
         {entries.length === 0 && (
           <p className="text-sm text-[var(--mut)] text-center py-6">
             No items found. Items appear after you add them to a bill.
           </p>
         )}
       </div>
+
+      {selectMode && (
+        <div className="fixed left-0 right-0 bottom-0 glass-surface rounded-t-[26px] p-3 z-20">
+          <div className="max-w-[480px] mx-auto">
+            <button
+              type="button"
+              disabled={busyDelete || selectedIds.length === 0}
+              onClick={() => void handleBulkDelete()}
+              className="w-full py-3 rounded-full font-bold bg-[var(--err)] text-white cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              <Trash2 className="w-4 h-4" />
+              {selectedIds.length === 0
+                ? 'Select items to delete'
+                : confirmBulkDelete
+                  ? `Tap again to delete (${selectedIds.length})`
+                  : `Delete selected (${selectedIds.length})`}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

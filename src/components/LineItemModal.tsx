@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   TAX,
@@ -17,6 +17,7 @@ interface LineItemModalProps {
   isPurchase: boolean;
   onSave: (line: LineItem, addMore: boolean) => void;
   onQuickSaveProduct: (item: Partial<ProductItem> & { name: string }) => Promise<void>;
+  onDeleteProduct?: (id: string) => Promise<void>;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
@@ -29,6 +30,7 @@ export function LineItemModal({
   isPurchase,
   onSave,
   onQuickSaveProduct,
+  onDeleteProduct,
   onBack,
   onToast,
 }: LineItemModalProps) {
@@ -47,6 +49,8 @@ export function LineItemModal({
   const [dp, setDp] = useState(initial?.dp ? String(initial.dp) : '');
   const [daInput, setDaInput] = useState<string | null>(null);
   const [showSug, setShowSug] = useState(false);
+  const [confirmDeleteSugId, setConfirmDeleteSugId] = useState<string | null>(null);
+  const [busyDeleteSug, setBusyDeleteSug] = useState(false);
 
   const findSavedHsn = (itemName: string): string => {
     const low = itemName.trim().toLowerCase();
@@ -242,16 +246,51 @@ export function LineItemModal({
 
         {suggestions.length > 0 && (
           <div className="flex flex-col gap-1">
-            {suggestions.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => pickProduct(p)}
-                className="text-left px-3 py-2 rounded-xl border border-[var(--line)] bg-[var(--card)] text-sm font-medium cursor-pointer"
-              >
-                {p.name}
-              </button>
-            ))}
+            {suggestions.map((p) => {
+              const armed = confirmDeleteSugId === p.id;
+              return (
+                <div key={p.id} className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteSugId(null);
+                      pickProduct(p);
+                    }}
+                    className="flex-1 min-w-0 text-left px-3 py-2 rounded-xl border border-[var(--line)] bg-[var(--card)] text-sm font-medium cursor-pointer truncate"
+                  >
+                    {p.name}
+                  </button>
+                  {onDeleteProduct && (
+                    <button
+                      type="button"
+                      disabled={busyDeleteSug}
+                      aria-label={`Delete ${p.name}`}
+                      onClick={async () => {
+                        if (!armed) {
+                          setConfirmDeleteSugId(p.id);
+                          return;
+                        }
+                        setBusyDeleteSug(true);
+                        try {
+                          setConfirmDeleteSugId(null);
+                          await onDeleteProduct(p.id);
+                        } finally {
+                          setBusyDeleteSug(false);
+                        }
+                      }}
+                      className={`shrink-0 px-2.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer flex items-center gap-1 disabled:opacity-60 ${
+                        armed
+                          ? 'border-[var(--err)] bg-[var(--err)] text-white'
+                          : 'border-[var(--line)] text-[var(--err)] bg-[var(--card)]'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {armed && <span>Confirm</span>}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

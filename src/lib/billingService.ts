@@ -760,6 +760,19 @@ export async function saveItem(
   }
 }
 
+export async function deleteItem(
+  uid: string,
+  id: string,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<void> {
+  const path = firmPath(uid, firmId, 'items', id);
+  try {
+    await deleteDoc(firmDocRef(uid, firmId, 'items', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function saveSale(
   uid: string,
   bill: BillRecord,
