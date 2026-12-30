@@ -21,6 +21,7 @@ import {
   type Customer,
   type FirmSummary,
   type GstReportName,
+  type LedgerPaymentEntry,
   type PnlAmounts,
   type ProductItem,
   type ScreenId,
@@ -44,6 +45,7 @@ import {
   saveCustomer,
   saveFirmSummary,
   saveItem,
+  saveLedgerPayment,
   savePayments,
   savePnlPeriod,
   saveProfile,
@@ -72,6 +74,7 @@ import { HomeView } from './components/HomeView';
 import { InvoicePreviewView } from './components/InvoicePreviewView';
 import { CustomerEditorView, SupplierEditorView } from './components/PartyEditorView';
 import { OfflineBanner } from './components/OfflineBanner';
+import { PartyLedgerView } from './components/PartyLedgerView';
 import { PartyStatementView } from './components/PartyStatementView';
 import { ProfileView } from './components/ProfileView';
 import { PurchaseListView } from './components/PurchaseListView';
@@ -105,7 +108,7 @@ function writeStoredFirmId(uid: string, firmId: string): void {
   }
 }
 
-type HomeTab = 'tx' | 'parties' | 'menu';
+type HomeTab = 'tx' | 'parties' | 'payments' | 'menu';
 
 interface NavHistoryState {
   __xotific: true;
@@ -127,6 +130,7 @@ const EMPTY_SNAPSHOT: BillingSnapshot = {
   items: [],
   sales: [],
   purchases: [],
+  ledgerPayments: [],
 };
 
 function BillingApp() {
@@ -170,6 +174,7 @@ function BillingApp() {
   const [partyReturnTo, setPartyReturnTo] = useState<'bill' | 'parties'>('parties');
   const [supplierReturnTo, setSupplierReturnTo] = useState<'bill' | 'purchaseList'>('purchaseList');
   const [statementParty, setStatementParty] = useState('');
+  const [ledgerParty, setLedgerParty] = useState('');
   const [genMode, setGenMode] = useState<'pr' | 'pl'>('pl');
   const [gstName, setGstName] = useState<GstReportName>('GSTR-1');
   const [scanModal, setScanModal] = useState<{
@@ -895,6 +900,7 @@ function BillingApp() {
       items: [],
       sales: [],
       purchases: [],
+      ledgerPayments: [],
     };
     setData(freshSnap);
     writeCachedSnapshot(user.uid, summary.id, freshSnap);
@@ -1188,6 +1194,17 @@ function BillingApp() {
     }
   };
 
+  const handleSaveStandalonePayment = async (
+    payment: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
+  ) => {
+    if (!user) return;
+    const savedEntry = await saveLedgerPayment(user.uid, payment, activeFirmId);
+    setData((d) => ({
+      ...d,
+      ledgerPayments: [...d.ledgerPayments, savedEntry],
+    }));
+  };
+
   const handleDownloadFullBackup = () => {
     const payload: BackupPayload = {
       app: 'billing-backup',
@@ -1299,6 +1316,7 @@ function BillingApp() {
           profile={data.profile}
           sales={data.sales}
           customers={data.customers}
+          ledgerPayments={data.ledgerPayments}
           homeTab={homeTab}
           firmsCount={firms.length}
           syncing={syncing}
@@ -1316,6 +1334,10 @@ function BillingApp() {
           onOpenStatement={(name) => {
             setStatementParty(name || '');
             goScreen('statement');
+          }}
+          onOpenPartyLedger={(name) => {
+            setLedgerParty(name);
+            goScreen('partyLedger');
           }}
           onAddParty={() => {
             setEditingCustomer(null);
@@ -1502,6 +1524,23 @@ function BillingApp() {
           sales={data.sales}
           initialParty={statementParty}
           onBack={() => goBack('home', 'parties')}
+          onToast={showToast}
+        />
+      )}
+
+      {screen === 'partyLedger' && (
+        <PartyLedgerView
+          partyName={ledgerParty}
+          profile={data.profile}
+          customers={data.customers}
+          sales={data.sales}
+          ledgerPayments={data.ledgerPayments}
+          onSaveStandalonePayment={handleSaveStandalonePayment}
+          onOpenReport={(name) => {
+            setStatementParty(name);
+            goScreen('statement');
+          }}
+          onBack={() => goBack('home', 'payments')}
           onToast={showToast}
         />
       )}

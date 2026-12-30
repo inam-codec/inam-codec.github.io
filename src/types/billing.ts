@@ -140,6 +140,26 @@ export interface BillRecord {
   createdAt?: Timestamp;
 }
 
+export type LedgerPayMethod = 'Cash' | 'UPI' | 'Cheque';
+
+export interface LedgerPaymentEntry {
+  id: string;
+  billId: string;
+  billNo: string;
+  customerName: string;
+  amount: number;
+  date: string;
+  method?: LedgerPayMethod;
+  referenceId?: string;
+  remarks?: string;
+  chequeNumber?: string;
+  chequeBank?: string;
+  chequeDate?: string;
+  standalone?: boolean;
+  createdAt?: Timestamp;
+  createdAtMs?: number;
+}
+
 export type ScreenId =
   | 'home'
   | 'profileView'
@@ -150,6 +170,7 @@ export type ScreenId =
   | 'inv'
   | 'partyForm'
   | 'statement'
+  | 'partyLedger'
   | 'saleReport'
   | 'settings'
   | 'backup'
@@ -171,6 +192,7 @@ export interface BillingSnapshot {
   items: ProductItem[];
   sales: BillRecord[];
   purchases: BillRecord[];
+  ledgerPayments: LedgerPaymentEntry[];
 }
 
 export interface BackupPayload {

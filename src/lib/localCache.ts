@@ -53,7 +53,10 @@ export function readCachedSnapshot(uid: string, firmId: string): BillingSnapshot
     if (!parsed || typeof parsed !== 'object' || !parsed.profile || !Array.isArray(parsed.sales)) {
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      ledgerPayments: Array.isArray(parsed.ledgerPayments) ? parsed.ledgerPayments : [],
+    };
   } catch {
     return null;
   }
@@ -74,6 +77,10 @@ export function writeCachedSnapshot(uid: string, firmId: string, snap: BillingSn
       createdAt: undefined,
       pic: stripMedia ? '' : p.pic,
       file: stripMedia ? null : p.file,
+    })),
+    ledgerPayments: (snap.ledgerPayments || []).map((lp) => ({
+      ...lp,
+      createdAt: undefined,
     })),
   });
 

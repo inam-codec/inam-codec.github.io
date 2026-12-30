@@ -9,6 +9,7 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -17,19 +18,22 @@ import {
   type BusinessProfile,
   type Customer,
   type GstReportName,
+  type LedgerPaymentEntry,
 } from '../types/billing';
 import { iso, M, N, nice, R, rs } from '../lib/format';
+import { PaymentsTabView } from './PaymentsTabView';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeViewProps {
   profile: BusinessProfile;
   sales: BillRecord[];
   customers: Customer[];
-  homeTab: 'tx' | 'parties' | 'menu';
+  ledgerPayments: LedgerPaymentEntry[];
+  homeTab: 'tx' | 'parties' | 'payments' | 'menu';
   firmsCount?: number;
   syncing?: boolean;
   onSync?: () => void;
-  onSetHomeTab: (tab: 'tx' | 'parties' | 'menu') => void;
+  onSetHomeTab: (tab: 'tx' | 'parties' | 'payments' | 'menu') => void;
   onOpenProfile: () => void;
   onOpenFirms: () => void;
   onNewSale: () => void;
@@ -40,6 +44,7 @@ interface HomeViewProps {
   onMoreSale: (s: BillRecord) => void;
   onOpenSaleReport: () => void;
   onOpenStatement: (customerName?: string) => void;
+  onOpenPartyLedger: (customerName: string) => void;
   onAddParty: () => void;
   onEditParty: (c: Customer) => void;
   onDeleteParties: (ids: string[]) => Promise<void>;
@@ -57,6 +62,7 @@ export function HomeView(props: HomeViewProps) {
     profile,
     sales,
     customers,
+    ledgerPayments,
     homeTab,
     firmsCount = 1,
     syncing,
@@ -72,6 +78,7 @@ export function HomeView(props: HomeViewProps) {
     onMoreSale,
     onOpenSaleReport,
     onOpenStatement,
+    onOpenPartyLedger,
     onAddParty,
     onEditParty,
     onDeleteParties,
@@ -144,6 +151,7 @@ export function HomeView(props: HomeViewProps) {
   const soon = (label: string) => () => onToast(`${label} is coming later.`);
 
   return (
+    <>
     <section className="pb-32 anim-rise">
       {/* Header */}
       <div className="flex items-center gap-3 pb-3 mb-3 border-b border-[var(--line)]">
@@ -194,7 +202,7 @@ export function HomeView(props: HomeViewProps) {
         <button
           type="button"
           onClick={onOpenSaleReport}
-          className="stat-hero w-full text-left rounded-[22px] p-4 mb-3 cursor-pointer active:scale-[0.99] transition"
+          className="stat-hero w-full text-left rounded-[22px] p-4 mb-3 cursor-pointer active:scale-[0.99] transition-transform duration-100"
         >
           <span className="block text-xs font-medium text-[var(--mut)]">
             Sales this month{stats.change}
@@ -209,7 +217,7 @@ export function HomeView(props: HomeViewProps) {
       )}
 
       {/* Segmented Home Navigation */}
-      {homeTab !== 'menu' && (
+      {(homeTab === 'tx' || homeTab === 'parties') && (
         <div className="flex items-center gap-1.5 mb-3">
           <button
             type="button"
@@ -260,7 +268,7 @@ export function HomeView(props: HomeViewProps) {
               <div
                 key={s.id}
                 onClick={() => onEditSale(s)}
-                className="glass-card rounded-[22px] p-4 cursor-pointer active:scale-[0.99] transition"
+                className="glass-card list-row-opt rounded-[22px] p-4 cursor-pointer active:scale-[0.99] transition-transform duration-100"
               >
                 <div className="flex justify-between items-start gap-2.5">
                   <div className="min-w-0">
@@ -397,7 +405,17 @@ export function HomeView(props: HomeViewProps) {
               const custSales = sales
                 .filter((s) => s.cust.toLowerCase() === c.name.toLowerCase())
                 .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
-              const bal = R(custSales.reduce((a, s) => a + s.due, N(custSales[0]?.prev)));
+              const billDue = R(custSales.reduce((a, s) => a + s.due, N(custSales[0]?.prev)));
+              const standalonePaid = R(
+                ledgerPayments
+                  .filter(
+                    (lp) =>
+                      lp.standalone &&
+                      lp.customerName.trim().toLowerCase() === c.name.trim().toLowerCase(),
+                  )
+                  .reduce((a, lp) => a + lp.amount, 0),
+              );
+              const bal = R(Math.max(0, billDue - standalonePaid));
               const lastBillDate = custSales[custSales.length - 1]?.date;
               const isSelected = selectedPartyIds.includes(c.id);
               const armed = confirmDeletePartyId === c.id;
@@ -411,7 +429,7 @@ export function HomeView(props: HomeViewProps) {
                       onOpenStatement(c.name);
                     }
                   }}
-                  className={`glass-card rounded-[22px] p-4 flex justify-between items-center gap-3 cursor-pointer transition ${
+                  className={`glass-card list-row-opt rounded-[22px] p-4 flex justify-between items-center gap-3 cursor-pointer transition-transform duration-100 ${
                     isSelected ? 'ring-2 ring-[var(--err)]' : ''
                   }`}
                 >
@@ -589,8 +607,22 @@ export function HomeView(props: HomeViewProps) {
         </div>
       )}
 
+      {/* Payments Tab */}
+      {homeTab === 'payments' && (
+        <PaymentsTabView
+          profile={profile}
+          sales={sales}
+          customers={customers}
+          ledgerPayments={ledgerPayments}
+          onOpenStatement={onOpenStatement}
+          onOpenPartyLedger={onOpenPartyLedger}
+          onToast={onToast}
+        />
+      )}
+    </section>
+
       {/* Floating Bottom Dock */}
-      <div className="no-print fixed left-0 right-0 bottom-0 pb-4 pt-2 px-3 z-20 pointer-events-none">
+      <div className="no-print fixed left-0 right-0 bottom-0 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2 px-3 z-20 pointer-events-none">
         <div className="max-w-[480px] mx-auto flex flex-col items-center gap-2.5">
           {homeTab === 'tx' && (
             <div className="pointer-events-auto flex items-center gap-2">
@@ -649,31 +681,43 @@ export function HomeView(props: HomeViewProps) {
                 : `Delete selected (${selectedPartyIds.length})`}
             </button>
           )}
-          <nav className="dock-pill pointer-events-auto flex gap-1 p-1.5 rounded-full w-[240px]">
+          <nav className="dock-pill pointer-events-auto flex gap-1 p-1.5 rounded-full w-full max-w-[332px]">
             <button
               type="button"
               onClick={() => onSetHomeTab('tx')}
-              className={`flex-1 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                homeTab !== 'menu' ? 'bg-white text-[#16161c]' : 'text-[#bbbcc8]'
+              className={`flex-1 py-2 px-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                homeTab === 'tx' || homeTab === 'parties'
+                  ? 'bg-white text-[#16161c]'
+                  : 'text-[#bbbcc8]'
               }`}
             >
-              <Home className="w-4 h-4" />
+              <Home className="w-4 h-4 shrink-0" />
               Home
             </button>
             <button
               type="button"
+              onClick={() => onSetHomeTab('payments')}
+              className={`flex-1 py-2 px-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                homeTab === 'payments' ? 'bg-white text-[#16161c]' : 'text-[#bbbcc8]'
+              }`}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              Payments
+            </button>
+            <button
+              type="button"
               onClick={() => onSetHomeTab('menu')}
-              className={`flex-1 py-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              className={`flex-1 py-2 px-2 rounded-full text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
                 homeTab === 'menu' ? 'bg-white text-[#16161c]' : 'text-[#bbbcc8]'
               }`}
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-4 h-4 shrink-0" />
               Menu
             </button>
           </nav>
         </div>
       </div>
-    </section>
+    </>
   );
 }
 

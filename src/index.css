@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Urbanist', system-ui, -apple-system, sans-serif;
+}
+
 :root {
   --bg: #f4f5f8;
   --card: #ffffff;
@@ -9,6 +13,7 @@
   --acc: #5b45d6;
   --on: #ffffff;
   --err: #b3261e;
+  --ok: #15803d;
   --peach: #ffd9c7;
   --sky: #dfe7ff;
   color-scheme: light;
@@ -24,6 +29,7 @@
     --acc: #a595ff;
     --on: #17123a;
     --err: #ffb4ab;
+    --ok: #6ee7b7;
     --peach: #4a2f28;
     --sky: #232a4a;
     color-scheme: dark;
@@ -39,6 +45,7 @@
   --acc: #a595ff;
   --on: #17123a;
   --err: #ffb4ab;
+  --ok: #6ee7b7;
   --peach: #4a2f28;
   --sky: #232a4a;
   color-scheme: dark;
@@ -52,8 +59,22 @@
     background-color: var(--bg);
     color: var(--ink);
     -webkit-tap-highlight-color: transparent;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  button,
+  [role="button"] {
+    touch-action: manipulation;
   }
 
   body::before {
@@ -62,37 +83,349 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
+    contain: strict;
+    transform: translateZ(0);
     background:
-      radial-gradient(circle at 12% 18%, rgba(255, 184, 154, 0.55), transparent 42%),
-      radial-gradient(circle at 92% 28%, rgba(157, 180, 255, 0.55), transparent 44%),
-      radial-gradient(circle at 40% 78%, rgba(201, 168, 255, 0.35), transparent 48%),
+      radial-gradient(circle at 12% 18%, rgba(255, 184, 154, 0.52), transparent 42%),
+      radial-gradient(circle at 92% 28%, rgba(157, 180, 255, 0.52), transparent 44%),
+      radial-gradient(circle at 40% 78%, rgba(201, 168, 255, 0.32), transparent 48%),
       var(--bg);
   }
 }
 
 .glass-card {
-  background: color-mix(in srgb, var(--card) 68%, transparent);
+  background: color-mix(in srgb, var(--card) 78%, transparent);
   border: 1px solid color-mix(in srgb, #ffffff 45%, var(--line));
-  box-shadow: 0 6px 20px rgba(40, 40, 90, 0.05);
+  box-shadow: 0 4px 14px rgba(40, 40, 90, 0.045);
+  contain: layout style;
 }
 
 .glass-surface {
-  background: color-mix(in srgb, var(--card) 75%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
-  backdrop-filter: blur(16px) saturate(1.5);
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  backdrop-filter: blur(8px) saturate(1.2);
   border-top: 1px solid color-mix(in srgb, #ffffff 45%, var(--line));
+  transform: translateZ(0);
 }
 
 .stat-hero {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--peach) 85%, transparent),
-    color-mix(in srgb, var(--card) 58%, transparent)
+    color-mix(in srgb, var(--peach) 82%, transparent),
+    color-mix(in srgb, var(--card) 74%, transparent)
   );
   border: 1px solid color-mix(in srgb, #ffffff 50%, var(--line));
-  box-shadow: 0 8px 24px rgba(40, 40, 90, 0.08);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 6px 18px rgba(40, 40, 90, 0.07);
+  contain: layout style;
+}
+
+.list-row-opt {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 74px;
+}
+
+/* Unified app-native styling for Payments & Party Ledger (Urbanist + Home glass palette) */
+.pay-ui {
+  font-family: 'Urbanist', system-ui, -apple-system, sans-serif;
+  --pay-card: var(--card);
+  --pay-surface: color-mix(in srgb, var(--bg) 82%, var(--card));
+  --pay-ink: var(--ink);
+  --pay-mut: var(--mut);
+  --pay-line: var(--line);
+  --pay-due: var(--err);
+  --pay-ok: var(--ok);
+  --pay-accent: var(--acc);
+  --ldg-bill: #9a6700;
+  --ldg-bill-soft: rgba(217, 155, 22, 0.14);
+  --ldg-pay: #047857;
+  --ldg-pay-soft: rgba(16, 185, 129, 0.14);
+  --ldg-white-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 249, 252, 0.90) 100%);
+  --ldg-white-border: rgba(255, 255, 255, 0.92);
+  --ldg-white-outer: rgba(18, 22, 34, 0.06);
+  --ldg-white-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 10px 28px -12px rgba(20, 24, 42, 0.12),
+    0 2px 6px rgba(20, 24, 42, 0.04);
+  --ldg-pill-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 16px -8px rgba(20, 24, 42, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pay-ui {
+    --ldg-bill: #fcd34d;
+    --ldg-bill-soft: rgba(251, 191, 36, 0.22);
+    --ldg-pay: #6ee7b7;
+    --ldg-pay-soft: rgba(16, 185, 129, 0.22);
+    --ldg-white-bg: linear-gradient(155deg, rgba(32, 33, 42, 0.92) 0%, rgba(22, 23, 30, 0.88) 100%);
+    --ldg-white-border: rgba(255, 255, 255, 0.14);
+    --ldg-white-outer: rgba(255, 255, 255, 0.08);
+    --ldg-white-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 14px 32px -12px rgba(0, 0, 0, 0.55);
+    --ldg-pill-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 8px 18px -8px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root[data-theme="dark"] .pay-ui {
+  --ldg-bill: #fcd34d;
+  --ldg-bill-soft: rgba(251, 191, 36, 0.22);
+  --ldg-pay: #6ee7b7;
+  --ldg-pay-soft: rgba(16, 185, 129, 0.22);
+  --ldg-white-bg: linear-gradient(155deg, rgba(32, 33, 42, 0.92) 0%, rgba(22, 23, 30, 0.88) 100%);
+  --ldg-white-border: rgba(255, 255, 255, 0.14);
+  --ldg-white-outer: rgba(255, 255, 255, 0.08);
+  --ldg-white-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 32px -12px rgba(0, 0, 0, 0.55);
+  --ldg-pill-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 8px 18px -8px rgba(0, 0, 0, 0.45);
+}
+
+.pay-mono {
+  font-family: 'Urbanist', system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-card {
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  border: 1px solid color-mix(in srgb, #ffffff 42%, var(--line));
+  box-shadow: 0 4px 14px rgba(40, 40, 90, 0.045);
+  contain: layout style;
+}
+
+/* White + Red/Green glassmorphic surfaces inspired by layered mobile glass UI */
+.ldg-white-card {
+  position: relative;
+  background: var(--ldg-white-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  backdrop-filter: blur(12px) saturate(1.25);
+  border: 1px solid var(--ldg-white-outer);
+  box-shadow: var(--ldg-white-shadow);
+  contain: layout style;
+}
+
+.ldg-white-pill {
+  background: var(--ldg-white-bg);
+  border: 1px solid var(--ldg-white-outer);
+  box-shadow: var(--ldg-pill-shadow);
+  contain: layout style;
+}
+
+.ldg-icon-circle {
+  background: var(--ldg-white-bg);
+  border: 1px solid var(--ldg-white-outer);
+  box-shadow:
+    inset 0 1px 0 var(--ldg-white-border),
+    0 6px 14px -6px rgba(18, 22, 34, 0.14);
+}
+
+.ldg-morph-gold {
+  background:
+    radial-gradient(120% 100% at 18% 0%, rgba(255, 253, 240, 0.62) 0%, transparent 52%),
+    linear-gradient(135deg, rgba(254, 240, 138, 0.72) 0%, rgba(250, 204, 21, 0.34) 52%, rgba(202, 138, 4, 0.24) 100%);
+  border: 1px solid rgba(202, 138, 4, 0.30);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 254, 244, 0.85),
+    inset 0 -6px 16px rgba(161, 98, 7, 0.09),
+    0 10px 24px -10px rgba(202, 138, 4, 0.36);
+}
+
+.ldg-morph-green {
+  background:
+    radial-gradient(120% 100% at 18% 0%, rgba(255, 255, 255, 0.5) 0%, transparent 52%),
+    linear-gradient(135deg, rgba(209, 250, 229, 0.76) 0%, rgba(74, 222, 128, 0.32) 52%, rgba(5, 150, 105, 0.24) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 -6px 16px rgba(5, 150, 105, 0.08),
+    0 10px 24px -10px rgba(16, 185, 129, 0.36);
+}
+
+.ldg-morph-gold-zone {
+  background:
+    radial-gradient(100% 90% at 50% 0%, rgba(255, 253, 240, 0.58) 0%, transparent 60%),
+    linear-gradient(160deg, rgba(254, 240, 138, 0.68) 0%, rgba(245, 158, 11, 0.20) 58%, rgba(202, 138, 4, 0.25) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 254, 244, 0.8),
+    inset 0 -4px 12px rgba(161, 98, 7, 0.11);
+}
+
+.ldg-morph-green-zone {
+  background:
+    radial-gradient(100% 90% at 50% 0%, rgba(255, 255, 255, 0.48) 0%, transparent 60%),
+    linear-gradient(160deg, rgba(209, 250, 229, 0.72) 0%, rgba(52, 211, 153, 0.20) 58%, rgba(5, 150, 105, 0.26) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -4px 12px rgba(5, 150, 105, 0.12);
+}
+
+.ldg-morph-cta-green {
+  background:
+    radial-gradient(120% 100% at 24% 0%, rgba(255, 255, 255, 0.42) 0%, transparent 50%),
+    linear-gradient(135deg, #22c55e 0%, #10b981 52%, #059669 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -4px 10px rgba(4, 120, 87, 0.35),
+    0 12px 26px -6px rgba(16, 185, 129, 0.52);
+}
+
+.ldg-morph-receipt-btn {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(236, 253, 245, 0.92) 100%);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 8px -3px rgba(5, 150, 105, 0.28);
+}
+
+.ldg-row-gold {
+  border-color: rgba(202, 138, 4, 0.30);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 254, 244, 0.92),
+    0 8px 20px -10px rgba(202, 138, 4, 0.26);
+}
+
+.ldg-row-green {
+  border-color: rgba(16, 185, 129, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 8px 20px -10px rgba(16, 185, 129, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ldg-morph-gold {
+    background:
+      radial-gradient(120% 100% at 18% 0%, rgba(254, 243, 199, 0.16) 0%, transparent 55%),
+      linear-gradient(135deg, rgba(251, 191, 36, 0.30) 0%, rgba(180, 83, 9, 0.24) 100%);
+    border-color: rgba(252, 211, 77, 0.36);
+    box-shadow:
+      inset 0 1px 0 rgba(254, 243, 199, 0.18),
+      0 10px 26px -10px rgba(245, 158, 11, 0.42);
+  }
+  :root:not([data-theme="light"]) .ldg-morph-green {
+    background:
+      radial-gradient(120% 100% at 18% 0%, rgba(255, 255, 255, 0.14) 0%, transparent 55%),
+      linear-gradient(135deg, rgba(52, 211, 153, 0.28) 0%, rgba(5, 150, 105, 0.22) 100%);
+    border-color: rgba(110, 231, 183, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 10px 26px -10px rgba(16, 185, 129, 0.42);
+  }
+  :root:not([data-theme="light"]) .ldg-morph-gold-zone {
+    background:
+      radial-gradient(100% 90% at 50% 0%, rgba(254, 243, 199, 0.14) 0%, transparent 60%),
+      linear-gradient(160deg, rgba(251, 191, 36, 0.30) 0%, rgba(180, 83, 9, 0.22) 100%);
+    box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.14);
+  }
+  :root:not([data-theme="light"]) .ldg-morph-green-zone {
+    background:
+      radial-gradient(100% 90% at 50% 0%, rgba(255, 255, 255, 0.12) 0%, transparent 60%),
+      linear-gradient(160deg, rgba(52, 211, 153, 0.28) 0%, rgba(5, 150, 105, 0.22) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  :root:not([data-theme="light"]) .ldg-morph-receipt-btn {
+    background: linear-gradient(180deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.18) 100%);
+    color: #6ee7b7;
+    border-color: rgba(110, 231, 183, 0.36);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  :root:not([data-theme="light"]) .ldg-row-gold {
+    border-color: rgba(252, 211, 77, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(254, 243, 199, 0.12),
+      0 10px 22px -12px rgba(245, 158, 11, 0.38);
+  }
+  :root:not([data-theme="light"]) .ldg-row-green {
+    border-color: rgba(110, 231, 183, 0.32);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 10px 22px -12px rgba(16, 185, 129, 0.38);
+  }
+}
+
+:root[data-theme="dark"] .ldg-morph-gold {
+  background:
+    radial-gradient(120% 100% at 18% 0%, rgba(254, 243, 199, 0.16) 0%, transparent 55%),
+    linear-gradient(135deg, rgba(251, 191, 36, 0.30) 0%, rgba(180, 83, 9, 0.24) 100%);
+  border-color: rgba(252, 211, 77, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.18),
+    0 10px 26px -10px rgba(245, 158, 11, 0.42);
+}
+:root[data-theme="dark"] .ldg-morph-green {
+  background:
+    radial-gradient(120% 100% at 18% 0%, rgba(255, 255, 255, 0.14) 0%, transparent 55%),
+    linear-gradient(135deg, rgba(52, 211, 153, 0.28) 0%, rgba(5, 150, 105, 0.22) 100%);
+  border-color: rgba(110, 231, 183, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 10px 26px -10px rgba(16, 185, 129, 0.42);
+}
+:root[data-theme="dark"] .ldg-morph-gold-zone {
+  background:
+    radial-gradient(100% 90% at 50% 0%, rgba(254, 243, 199, 0.14) 0%, transparent 60%),
+    linear-gradient(160deg, rgba(251, 191, 36, 0.30) 0%, rgba(180, 83, 9, 0.22) 100%);
+  box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.14);
+}
+:root[data-theme="dark"] .ldg-morph-green-zone {
+  background:
+    radial-gradient(100% 90% at 50% 0%, rgba(255, 255, 255, 0.12) 0%, transparent 60%),
+    linear-gradient(160deg, rgba(52, 211, 153, 0.28) 0%, rgba(5, 150, 105, 0.22) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+:root[data-theme="dark"] .ldg-morph-receipt-btn {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.18) 100%);
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+:root[data-theme="dark"] .ldg-row-gold {
+  border-color: rgba(252, 211, 77, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.12),
+    0 10px 22px -12px rgba(245, 158, 11, 0.38);
+}
+:root[data-theme="dark"] .ldg-row-green {
+  border-color: rgba(110, 231, 183, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 10px 22px -12px rgba(16, 185, 129, 0.38);
+}
+
+.pay-col-due {
+  background: color-mix(in srgb, var(--err) 7%, transparent);
+}
+
+.pay-col-ok {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.pay-av-0 {
+  background: color-mix(in srgb, var(--acc) 14%, var(--card));
+  color: var(--acc);
+}
+.pay-av-1 {
+  background: color-mix(in srgb, var(--sky) 88%, var(--card));
+  color: var(--ink);
+}
+.pay-av-2 {
+  background: color-mix(in srgb, var(--peach) 88%, var(--card));
+  color: var(--ink);
+}
+.pay-av-3 {
+  background: color-mix(in srgb, var(--ok) 13%, var(--card));
+  color: var(--ok);
+}
+.pay-av-4 {
+  background: color-mix(in srgb, var(--err) 11%, var(--card));
+  color: var(--err);
 }
 
 .field-input {
@@ -104,7 +437,7 @@
   background: color-mix(in srgb, var(--bg) 88%, var(--card));
   border: 1px solid var(--line);
   border-radius: 14px;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .field-input:focus {
@@ -114,59 +447,192 @@
 }
 
 .dock-pill {
-  background: rgba(22, 22, 28, 0.88);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: rgba(22, 22, 28, 0.92);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.14);
+  transform: translateZ(0);
 }
 
 @keyframes riseIn {
   from {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translate3d(0, 12px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 @keyframes sheetUp {
   from {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
   to {
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 @keyframes popIn {
   from {
     opacity: 0;
-    transform: scale(0.84);
+    transform: scale3d(0.92, 0.92, 1);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: none;
   }
 }
 
+@keyframes payFieldIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes receiptPrintGlide {
+  0% {
+    opacity: 0.92;
+    transform: translate3d(0, 102%, 0);
+  }
+  8% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes printerLed {
+  0% {
+    opacity: 0.65;
+    transform: scale3d(0.95, 0.95, 1);
+  }
+  45% {
+    opacity: 1;
+    transform: scale3d(1.08, 1.08, 1);
+  }
+  82% {
+    opacity: 0.78;
+    transform: scale3d(0.98, 0.98, 1);
+  }
+  92%,
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+    background-color: #22c55e;
+  }
+}
+
+@keyframes greetingReveal {
+  0%,
+  78% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.modern-receipt-paper {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(255, 255, 255, 1) 0%, transparent 55%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(20, 21, 26, 0.012) 0px,
+      rgba(20, 21, 26, 0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #ffffff 0%, #fbfcfe 56%, #f4f5f9 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -10px 22px rgba(20, 21, 26, 0.04),
+    0 20px 38px rgba(0, 0, 0, 0.36);
+}
+
+.gold-printer-chassis {
+  background-color: #d6aa45;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 249, 224, 0.09) 0px,
+      rgba(255, 249, 224, 0.09) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(110, 74, 12, 0.08) 0px,
+      rgba(110, 74, 12, 0.08) 1px,
+      rgba(255, 245, 200, 0.06) 2px,
+      transparent 3px
+    ),
+    linear-gradient(
+      175deg,
+      #f5dd95 0%,
+      #dfc06b 24%,
+      #c69731 58%,
+      #a5771e 86%,
+      #845d14 100%
+    );
+  border: 1px solid rgba(255, 244, 198, 0.55);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 250, 226, 0.85),
+    inset 0 -3px 8px rgba(84, 56, 8, 0.45),
+    0 20px 36px rgba(0, 0, 0, 0.52);
+}
+
 .anim-rise {
-  animation: riseIn 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: riseIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .anim-sheet {
-  animation: sheetUp 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: sheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  will-change: transform;
 }
 
 .anim-pop {
-  animation: popIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: popIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.anim-pay-field {
+  animation: payFieldIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-receipt-print {
+  animation: receiptPrintGlide 1.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.anim-printer-led {
+  background-color: #fbbf24;
+  animation: printerLed 1.8s ease-in-out forwards;
+  will-change: transform, opacity;
+}
+
+.anim-receipt-greeting {
+  animation: greetingReveal 1.92s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .anim-rise,
   .anim-sheet,
-  .anim-pop {
+  .anim-pop,
+  .anim-pay-field,
+  .anim-receipt-print,
+  .anim-printer-led,
+  .anim-receipt-greeting {
     animation: none !important;
   }
 }

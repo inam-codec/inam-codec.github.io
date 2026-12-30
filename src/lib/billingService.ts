@@ -27,6 +27,8 @@ import {
   type BusinessProfile,
   type Customer,
   type FirmSummary,
+  type LedgerPayMethod,
+  type LedgerPaymentEntry,
   type PnlAmounts,
   type ProductItem,
   type Supplier,
@@ -373,6 +375,7 @@ export async function loadAllBillingData(
     itemSnap,
     saleSnap,
     purSnap,
+    payLogSnap,
   ] = await Promise.all([
     readDoc('profile', 'business'),
     readDoc('settings', 'preferences'),
@@ -384,6 +387,7 @@ export async function loadAllBillingData(
     readList('items'),
     readList('sales'),
     readList('purchases'),
+    readList('customerPayments'),
   ]);
 
   if (
@@ -397,7 +401,8 @@ export async function loadAllBillingData(
     !supSnap ||
     !itemSnap ||
     !saleSnap ||
-    !purSnap
+    !purSnap ||
+    !payLogSnap
   ) {
     throw new FirestoreOfflineError();
   }
@@ -507,6 +512,38 @@ export async function loadAllBillingData(
 
   const sales = saleSnap.docs.map((ds) => fromDocBill({ ...ds.data(), id: ds.id }));
   const purchases = purSnap.docs.map((ds) => fromDocBill({ ...ds.data(), id: ds.id }));
+  const ledgerPayments: LedgerPaymentEntry[] = payLogSnap.docs.map((ds) => {
+    const d = ds.data();
+    const ts = d.createdAt as Timestamp | undefined;
+    const createdAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 0;
+    const rawRemarks = String(d.remarks ?? '');
+    const isStandalone = rawRemarks === 'standalone' || rawRemarks.startsWith('standalone|');
+    const cleanRemarks = rawRemarks.startsWith('standalone|')
+      ? rawRemarks.slice('standalone|'.length)
+      : rawRemarks === 'standalone'
+        ? ''
+        : rawRemarks;
+    const rawMethod = String(d.method ?? 'Cash');
+    const method: LedgerPayMethod =
+      rawMethod === 'UPI' || rawMethod === 'Cheque' ? rawMethod : 'Cash';
+    return {
+      id: ds.id,
+      billId: String(d.billId ?? ''),
+      billNo: String(d.billNo ?? ''),
+      customerName: String(d.customerName ?? ''),
+      amount: Math.max(0, N(d.amount)),
+      date: String(d.date ?? ''),
+      method,
+      referenceId: String(d.referenceId ?? ''),
+      remarks: cleanRemarks,
+      chequeNumber: String(d.chequeNumber ?? ''),
+      chequeBank: String(d.chequeBank ?? ''),
+      chequeDate: String(d.chequeDate ?? ''),
+      standalone: isStandalone,
+      createdAt: ts,
+      createdAtMs,
+    };
+  });
 
   return {
     profile,
@@ -519,6 +556,7 @@ export async function loadAllBillingData(
     items,
     sales,
     purchases,
+    ledgerPayments,
   };
 }
 
@@ -822,6 +860,75 @@ export async function deleteSale(
     await deleteDoc(firmDocRef(uid, firmId, 'sales', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveLedgerPayment(
+  uid: string,
+  entry: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<LedgerPaymentEntry> {
+  const id = sanitizeId(entry.id, 'lp');
+  const path = firmPath(uid, firmId, 'customerPayments', id);
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
+    ? entry.date
+    : new Date().toLocaleDateString('en-CA');
+  const amount = Math.max(0.01, Math.round(N(entry.amount) * 100) / 100);
+  const method: LedgerPayMethod =
+    entry.method === 'UPI' || entry.method === 'Cheque' ? entry.method : 'Cash';
+  const referenceId = truncStr(entry.referenceId ?? '', 120);
+  const userRemarks = truncStr(entry.remarks ?? '', 480);
+  const storedRemarks = userRemarks ? `standalone|${userRemarks}` : 'standalone';
+  const chequeNumber = method === 'Cheque' ? truncStr(entry.chequeNumber ?? '', 60) : '';
+  const chequeBank = method === 'Cheque' ? truncStr(entry.chequeBank ?? '', 120) : '';
+  const rawChequeDate = method === 'Cheque' ? String(entry.chequeDate ?? '') : '';
+  const chequeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawChequeDate) ? rawChequeDate : '';
+  const chequeStatus = method === 'Cheque' ? 'cleared' : '';
+  const safeBillId = sanitizeId(entry.billId, 's');
+  const safeBillNo = truncStr(entry.billNo, 70);
+  const safeCustName = truncStr(entry.customerName, 150) || 'Customer';
+
+  try {
+    await setDoc(firmDocRef(uid, firmId, 'customerPayments', id), {
+      id,
+      ownerId: uid,
+      billId: safeBillId,
+      billNo: safeBillNo,
+      customerId: '',
+      customerName: safeCustName,
+      amount,
+      method,
+      date: safeDate,
+      recordedDate: safeDate,
+      referenceId,
+      remarks: storedRemarks,
+      chequeNumber,
+      chequeBank,
+      chequeDate,
+      chequeStatus,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const nowMs = Date.now();
+    return {
+      id,
+      billId: safeBillId,
+      billNo: safeBillNo,
+      customerName: safeCustName,
+      amount,
+      date: safeDate,
+      method,
+      referenceId,
+      remarks: userRemarks,
+      chequeNumber,
+      chequeBank,
+      chequeDate,
+      standalone: true,
+      createdAt: Timestamp.fromMillis(nowMs),
+      createdAtMs: nowMs,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
