@@ -58,6 +58,9 @@ import {
 } from './lib/billingService';
 import {
   computeBillPaymentSummary,
+  computePaymentAllocation,
+  computePreviousBalanceForBill,
+  isConfirmedPayment,
   legacyPaidAmount,
   normalizePaymentMethod,
   sortPaymentsNewestFirst,
@@ -1114,6 +1117,148 @@ function BillingApp() {
             : payment.clearedDate || '',
     };
 
+    const targetSummaryBefore = computeBillPaymentSummary(bill, workingPayments);
+    const shouldTryMultiAllocation =
+      (!isExisting || justCleared) &&
+      isConfirmedPayment(normalizedPayment) &&
+      normalizedPayment.amount > targetSummaryBefore.balance + 0.001;
+
+    if (shouldTryMultiAllocation) {
+      const alloc = computePaymentAllocation(
+        bill,
+        normalizedPayment.amount,
+        data.sales,
+        workingPayments,
+      );
+      if (
+        alloc.allocations.length > 0 &&
+        (alloc.openingCleared > 0 || alloc.priorCleared > 0)
+      ) {
+        const primaryIdx = Math.max(
+          0,
+          alloc.allocations.findIndex((a) => a.kind === 'current'),
+        );
+        const affectedBills = new Map<string, BillRecord>();
+        let nextPayments = [...workingPayments];
+        let primarySavedPayment: CustomerPayment | null = null;
+        const sourceBillLabel = `${bill.pre}${bill.no}`;
+        const userNote = normalizedPayment.remarks.trim();
+
+        for (let i = 0; i < alloc.allocations.length; i += 1) {
+          const entry = alloc.allocations[i];
+          const entryBill = affectedBills.get(entry.bill.id) || entry.bill;
+
+          // Materialize legacy paid amount on any prior bill before adding its first record
+          const existingForEntry = nextPayments.filter((p) => p.billId === entryBill.id);
+          const entryLegacyAmt = legacyPaidAmount(entryBill);
+          if (existingForEntry.length === 0 && entryLegacyAmt > 0 && entryBill.id !== bill.id) {
+            const legacyMethod = normalizePaymentMethod(entryBill.pay);
+            const legacyRec: CustomerPayment = {
+              id: safeId('pay'),
+              billId: entryBill.id,
+              billNo: `${entryBill.pre}${entryBill.no}`,
+              customerId: normalizedPayment.customerId || findCustomerIdByName(entryBill.cust),
+              customerName: entryBill.cust,
+              amount: entryLegacyAmt,
+              method: legacyMethod,
+              date: entryBill.date || todayIso(),
+              recordedDate: entryBill.date || todayIso(),
+              referenceId: '',
+              remarks: 'Previously recorded payment',
+              chequeNumber: '',
+              chequeBank: '',
+              chequeDate: '',
+              chequeStatus: legacyMethod === 'Cheque' ? 'cleared' : '',
+            };
+            const savedLegacy = await saveCustomerPayment(user.uid, legacyRec, false, activeFirmId);
+            nextPayments = [savedLegacy, ...nextPayments];
+          }
+
+          const isPrimary = i === primaryIdx;
+          const autoRemark =
+            entry.kind === 'opening'
+              ? `Against manual opening / previous due (paid with ${sourceBillLabel})`
+              : entry.kind === 'prior'
+                ? `Previous bill payment (paid with ${sourceBillLabel})`
+                : `Part of ₹${alloc.totalAllocated.toFixed(2)} combined payment`;
+          const combinedRemark = userNote ? `${userNote} · ${autoRemark}` : autoRemark;
+
+          const payDoc: CustomerPayment = {
+            ...normalizedPayment,
+            id: isPrimary ? normalizedPayment.id : safeId('pay'),
+            billId: entryBill.id,
+            billNo: `${entryBill.pre}${entryBill.no}`,
+            amount: R(entry.amount),
+            remarks: combinedRemark,
+          };
+          const savedPay = await saveCustomerPayment(
+            user.uid,
+            payDoc,
+            isPrimary && isExisting,
+            activeFirmId,
+          );
+          const payIdx = nextPayments.findIndex((p) => p.id === savedPay.id);
+          nextPayments =
+            payIdx < 0
+              ? [savedPay, ...nextPayments]
+              : nextPayments.map((p, idx) => (idx === payIdx ? savedPay : p));
+          if (isPrimary) primarySavedPayment = savedPay;
+
+          let updatedEntryBill = entryBill;
+          if (entry.kind === 'opening') {
+            const nextPrev = R(Math.max(0, N(entryBill.prev) - entry.amount));
+            updatedEntryBill = { ...entryBill, prev: nextPrev > 0 ? nextPrev.toFixed(2) : '' };
+          }
+          affectedBills.set(updatedEntryBill.id, updatedEntryBill);
+        }
+
+        const syncedBillsMap = new Map<string, BillRecord>();
+        for (const [bId, bRec] of affectedBills.entries()) {
+          const payForB = nextPayments.filter((p) => p.billId === bId);
+          const synced = await saveSale(
+            user.uid,
+            syncBillWithPayments(bRec, payForB),
+            true,
+            activeFirmId,
+          );
+          syncedBillsMap.set(bId, synced);
+        }
+
+        setData((d) => ({
+          ...d,
+          customerPayments: sortPaymentsNewestFirst(nextPayments),
+          sales: d.sales.map((s) => syncedBillsMap.get(s.id) || s),
+        }));
+        if (previewSaleRef.current) {
+          const updatedPreview = syncedBillsMap.get(previewSaleRef.current.id);
+          if (updatedPreview) {
+            previewSaleRef.current = updatedPreview;
+            setPreviewSale(updatedPreview);
+          }
+        }
+        if (activeBillRef.current) {
+          const updatedActive = syncedBillsMap.get(activeBillRef.current.id);
+          if (updatedActive) {
+            activeBillRef.current = updatedActive;
+            setActiveBill(updatedActive);
+          }
+        }
+
+        if (justCleared && primarySavedPayment) {
+          const receiptBill = syncedBillsMap.get(primarySavedPayment.billId) || bill;
+          setReceiptModal({ open: true, payment: primarySavedPayment, bill: receiptBill });
+          showToast(
+            `Cheque cleared (₹${alloc.totalAllocated.toFixed(2)}) across previous due & this bill`,
+          );
+        } else {
+          showToast(
+            `Payment of ₹${alloc.totalAllocated.toFixed(2)} applied across previous due & this bill`,
+          );
+        }
+        return;
+      }
+    }
+
     const savedPayment = await saveCustomerPayment(
       user.uid,
       normalizedPayment,
@@ -1174,9 +1319,11 @@ function BillingApp() {
     const bill = data.sales.find((s) => s.id === payment.billId);
     if (bill && status === 'cleared' && payment.chequeStatus !== 'cleared') {
       const summary = computeBillPaymentSummary(bill, data.customerPayments);
-      if (payment.amount > summary.balance + 0.001) {
+      const prevBal = computePreviousBalanceForBill(bill, data.sales, data.customerPayments);
+      const maxClearable = R(summary.balance + prevBal);
+      if (payment.amount > maxClearable + 0.001) {
         showToast(
-          `Cannot clear cheque: amount exceeds remaining balance (₹${summary.balance.toFixed(2)}).`,
+          `Cannot clear cheque: amount exceeds total balance due (₹${maxClearable.toFixed(2)}).`,
         );
         return;
       }
@@ -1195,15 +1342,44 @@ function BillingApp() {
     bill: BillRecord,
     addMore: boolean,
     initialPayment?: InitialPaymentDraft | null,
+    manualOpeningDue?: string | null,
   ) => {
     if (!user) return;
     if (billMode === 'sale') {
       const exists = data.sales.some((s) => s.id === bill.id);
       const savedBill = await saveSale(user.uid, bill, exists, activeFirmId);
+
+      // Persist manual opening/previous due on the customer's chronologically earliest bill
+      // (avoiding double-counting across subsequent bills).
+      let updatedEarliestBill: BillRecord | null = null;
+      if (manualOpeningDue !== undefined && manualOpeningDue !== null) {
+        const priorPool = data.sales.filter((s) => s.id !== savedBill.id);
+        const nameLower = savedBill.cust.trim().toLowerCase();
+        const earliest = priorPool
+          .filter((s) => s.cust.trim().toLowerCase() === nameLower)
+          .sort(
+            (a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id),
+          )[0];
+        const parsedOpening = Math.max(0, N(manualOpeningDue));
+        const nextOpeningStr = parsedOpening > 0 ? R(parsedOpening).toFixed(2) : '';
+        if (earliest && (earliest.prev || '') !== nextOpeningStr) {
+          updatedEarliestBill = await saveSale(
+            user.uid,
+            { ...earliest, prev: nextOpeningStr },
+            true,
+            activeFirmId,
+          );
+        }
+      }
+
       setData((d) => {
         const idx = d.sales.findIndex((s) => s.id === savedBill.id);
-        const nextSales =
+        let nextSales =
           idx < 0 ? [...d.sales, savedBill] : d.sales.map((s, i) => (i === idx ? savedBill : s));
+        if (updatedEarliestBill) {
+          const earliest = updatedEarliestBill;
+          nextSales = nextSales.map((s) => (s.id === earliest.id ? earliest : s));
+        }
         return { ...d, sales: nextSales };
       });
       // Ensure customer exists in directory
@@ -1957,6 +2133,7 @@ function BillingApp() {
         <PaymentModal
           bill={paymentModal.bill}
           customerId={findCustomerIdByName(paymentModal.bill.cust)}
+          allSales={data.sales}
           allPayments={data.customerPayments}
           editingPayment={paymentModal.editing}
           onSave={handleSaveCustomerPayment}

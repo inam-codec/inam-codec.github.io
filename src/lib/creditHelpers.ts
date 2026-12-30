@@ -144,10 +144,37 @@ export interface CustomerCreditBillRow {
   summary: BillPaymentSummary;
 }
 
+function sortBillsChronological(list: BillRecord[]): BillRecord[] {
+  return [...list].sort(
+    (a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id),
+  );
+}
+
+export function getCustomerEarliestBill(
+  customerName: string,
+  allSales: BillRecord[],
+): BillRecord | null {
+  const nameLower = customerName.trim().toLowerCase();
+  if (!nameLower) return null;
+  const custBills = sortBillsChronological(
+    allSales.filter((s) => s.cust.trim().toLowerCase() === nameLower),
+  );
+  return custBills[0] || null;
+}
+
+export function getCustomerOpeningBalance(
+  customerName: string,
+  allSales: BillRecord[],
+): number {
+  const first = getCustomerEarliestBill(customerName, allSales);
+  return first ? R(Math.max(0, N(first.prev))) : 0;
+}
+
 export interface CustomerCreditSummary {
   totalPurchases: number;
   totalPaid: number;
   pendingCheques: number;
+  openingBalance: number;
   outstanding: number;
   paidCount: number;
   partialCount: number;
@@ -189,6 +216,9 @@ export function computeCustomerCreditSummary(
     else unpaidCount += 1;
   }
 
+  const openingBalance = getCustomerOpeningBalance(customer.name, sales);
+  outstanding += openingBalance;
+
   const payments = sortPaymentsNewestFirst(
     allPayments.filter(
       (p) =>
@@ -202,6 +232,7 @@ export function computeCustomerCreditSummary(
     totalPurchases: R(totalPurchases),
     totalPaid: R(totalPaid),
     pendingCheques: R(pendingCheques),
+    openingBalance,
     outstanding: R(outstanding),
     paidCount,
     partialCount,
@@ -220,27 +251,138 @@ export function computePreviousBalanceForBill(
   targetBill: Pick<BillRecord, 'id' | 'cust' | 'date' | 'no' | 'prev'>,
   allSales: BillRecord[],
   allPayments: CustomerPayment[],
+  overrideOpeningBalance?: number,
 ): number {
   const nameLower = targetBill.cust.trim().toLowerCase();
-  if (!nameLower) return R(Math.max(0, N(targetBill.prev)));
+  if (!nameLower) {
+    return R(Math.max(0, overrideOpeningBalance ?? N(targetBill.prev)));
+  }
 
-  const custBills = [...allSales]
-    .filter((s) => s.cust.trim().toLowerCase() === nameLower)
-    .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id));
+  const custBills = sortBillsChronological(
+    allSales.filter((s) => s.cust.trim().toLowerCase() === nameLower),
+  );
 
   const targetIdx = custBills.findIndex((s) => s.id === targetBill.id);
   const priorBills = targetIdx >= 0 ? custBills.slice(0, targetIdx) : custBills;
 
-  // First bill for this customer keeps any manually entered opening balance.
+  // First bill for this customer uses its own manual opening balance (or override).
   if (priorBills.length === 0) {
-    return R(Math.max(0, N(targetBill.prev)));
+    return R(Math.max(0, overrideOpeningBalance ?? N(targetBill.prev)));
   }
 
-  let prev = Math.max(0, N(priorBills[0].prev));
+  let prev = Math.max(0, overrideOpeningBalance ?? N(priorBills[0].prev));
   for (const s of priorBills) {
     prev += computeBillPaymentSummary(s, allPayments).balance;
   }
   return R(prev);
+}
+
+export interface PaymentAllocationEntry {
+  bill: BillRecord;
+  amount: number;
+  kind: 'opening' | 'prior' | 'current';
+}
+
+export interface PaymentAllocationResult {
+  allocations: PaymentAllocationEntry[];
+  totalAllocated: number;
+  openingCleared: number;
+  priorCleared: number;
+  currentApplied: number;
+}
+
+/**
+ * Allocates a payment across a customer's dues.
+ * When `amount` fits within `targetBill`'s own balance, 100% stays on `targetBill`.
+ * When `amount` exceeds `targetBill`'s balance (paying previous due + this bill),
+ * it allocates FIFO oldest-first: manual opening due → earlier unpaid bills → `targetBill`.
+ */
+export function computePaymentAllocation(
+  targetBill: BillRecord,
+  rawAmount: number,
+  allSales: BillRecord[],
+  allPayments: CustomerPayment[],
+): PaymentAllocationResult {
+  const amount = R(Math.max(0, N(rawAmount)));
+  const targetSummary = computeBillPaymentSummary(targetBill, allPayments);
+
+  if (amount <= 0) {
+    return {
+      allocations: [],
+      totalAllocated: 0,
+      openingCleared: 0,
+      priorCleared: 0,
+      currentApplied: 0,
+    };
+  }
+
+  // Fits within the target bill itself — keep it as a single payment on targetBill.
+  if (amount <= targetSummary.balance + 0.001) {
+    return {
+      allocations: [{ bill: targetBill, amount, kind: 'current' }],
+      totalAllocated: amount,
+      openingCleared: 0,
+      priorCleared: 0,
+      currentApplied: amount,
+    };
+  }
+
+  const nameLower = targetBill.cust.trim().toLowerCase();
+  const custBills = sortBillsChronological(
+    allSales.filter((s) => s.cust.trim().toLowerCase() === nameLower),
+  );
+  const targetIdx = custBills.findIndex((s) => s.id === targetBill.id);
+  const priorBills = targetIdx >= 0 ? custBills.slice(0, targetIdx) : [];
+  const earliestBill = priorBills[0] || targetBill;
+  const openingDue = R(Math.max(0, N(earliestBill.prev)));
+
+  let remaining = amount;
+  const allocations: PaymentAllocationEntry[] = [];
+  let openingCleared = 0;
+  let priorCleared = 0;
+  let currentApplied = 0;
+
+  // 1. Clear manual opening / previous due on earliest bill first
+  if (openingDue > 0 && remaining > 0) {
+    const take = R(Math.min(openingDue, remaining));
+    if (take > 0) {
+      allocations.push({ bill: earliestBill, amount: take, kind: 'opening' });
+      openingCleared = take;
+      remaining = R(remaining - take);
+    }
+  }
+
+  // 2. Clear earlier unpaid bills chronologically
+  for (const prior of priorBills) {
+    if (remaining <= 0.001) break;
+    const priorBal = computeBillPaymentSummary(prior, allPayments).balance;
+    if (priorBal <= 0) continue;
+    const take = R(Math.min(priorBal, remaining));
+    if (take > 0) {
+      allocations.push({ bill: prior, amount: take, kind: 'prior' });
+      priorCleared = R(priorCleared + take);
+      remaining = R(remaining - take);
+    }
+  }
+
+  // 3. Apply remainder to the current target bill
+  if (remaining > 0.001 && targetSummary.balance > 0) {
+    const take = R(Math.min(targetSummary.balance, remaining));
+    if (take > 0) {
+      allocations.push({ bill: targetBill, amount: take, kind: 'current' });
+      currentApplied = take;
+      remaining = R(remaining - take);
+    }
+  }
+
+  const totalAllocated = R(openingCleared + priorCleared + currentApplied);
+  return {
+    allocations,
+    totalAllocated,
+    openingCleared,
+    priorCleared,
+    currentApplied,
+  };
 }
 
 export interface CustomerBalanceRow {
@@ -326,6 +468,29 @@ export function computeDashboardFinancials(
       else if (summary.status === 'partial') existing.partialCount += 1;
       byCustomer.set(key, existing);
     }
+  }
+
+  // Add each customer's manual opening balance (stored on their earliest bill) exactly once
+  const seenCustomers = new Set<string>();
+  for (const bill of sortBillsChronological(sales)) {
+    const key = bill.cust.trim().toLowerCase();
+    if (!key || seenCustomers.has(key)) continue;
+    seenCustomers.add(key);
+    const opening = R(Math.max(0, N(bill.prev)));
+    if (opening <= 0) continue;
+    totalOutstandingBalance += opening;
+    const matched = custByName.get(key);
+    const existing = byCustomer.get(key) || {
+      name: matched?.name || bill.cust,
+      customerId: matched?.id,
+      phone: matched?.phone || bill.cph || '',
+      outstanding: 0,
+      pendingCheques: 0,
+      unpaidCount: 0,
+      partialCount: 0,
+    };
+    existing.outstanding = R(existing.outstanding + opening);
+    byCustomer.set(key, existing);
   }
 
   const recentPayments = sortPaymentsNewestFirst(allPayments).slice(0, 5);

@@ -9,6 +9,9 @@ import {
 } from '../types/billing';
 import {
   computeBillPaymentSummary,
+  computePaymentAllocation,
+  computePreviousBalanceForBill,
+  getCustomerOpeningBalance,
   isConfirmedPayment,
   paymentStatusBadgeClass,
   paymentStatusLabel,
@@ -18,6 +21,7 @@ import { M, N, R, safeId, todayIso } from '../lib/format';
 interface PaymentModalProps {
   bill: BillRecord;
   customerId: string;
+  allSales?: BillRecord[];
   allPayments: CustomerPayment[];
   editingPayment?: CustomerPayment | null;
   onSave: (payment: CustomerPayment, isExisting: boolean) => Promise<void>;
@@ -29,6 +33,7 @@ interface PaymentModalProps {
 export function PaymentModal({
   bill,
   customerId,
+  allSales = [],
   allPayments,
   editingPayment = null,
   onSave,
@@ -42,14 +47,28 @@ export function PaymentModal({
     [bill, allPayments],
   );
 
+  const prevBal = useMemo(
+    () => (allSales.length > 0 ? computePreviousBalanceForBill(bill, allSales, allPayments) : 0),
+    [bill, allSales, allPayments],
+  );
+  const openingDue = useMemo(
+    () => (allSales.length > 0 ? getCustomerOpeningBalance(bill.cust, allSales) : 0),
+    [bill.cust, allSales],
+  );
+  const totalDue = R(summary.balance + prevBal);
+
   // If editing a previously confirmed payment, its old amount is freed up when checking overpayment.
   const prevConfirmedContribution =
     editingPayment && isConfirmedPayment(editingPayment) ? R(N(editingPayment.amount)) : 0;
-  const maxForConfirmed = R(summary.balance + prevConfirmedContribution);
+  // New payments can pay previous due + this bill's due together.
+  // Editing an existing single payment record stays scoped to its linked bill.
+  const maxForConfirmed = isEditing
+    ? R(summary.balance + prevConfirmedContribution)
+    : totalDue;
   const defaultAmt = editingPayment
     ? editingPayment.amount.toFixed(2)
-    : summary.balance > 0
-      ? summary.balance.toFixed(2)
+    : maxForConfirmed > 0
+      ? maxForConfirmed.toFixed(2)
       : '';
 
   const [method, setMethod] = useState<PaymentMethod>(editingPayment?.method || 'Cash');
@@ -79,6 +98,12 @@ export function PaymentModal({
     method === 'Cheque' && chequeStatus === 'pending'
       ? R(Math.max(summary.total, maxForConfirmed))
       : maxForConfirmed;
+
+  const allocationPreview = useMemo(() => {
+    if (isEditing || prevBal <= 0 || !countsAsConfirmed || amountNum <= 0) return null;
+    if (amountNum <= summary.balance + 0.001 || amountNum > maxForConfirmed + 0.001) return null;
+    return computePaymentAllocation(bill, amountNum, allSales, allPayments);
+  }, [isEditing, prevBal, countsAsConfirmed, amountNum, summary.balance, maxForConfirmed, bill, allSales, allPayments]);
 
   const isDuplicateLikely = useMemo(() => {
     if (amountNum <= 0) return false;
@@ -114,14 +139,14 @@ export function PaymentModal({
 
     if (countsAsConfirmed && amountNum > maxForConfirmed + 0.001) {
       setError(
-        `Amount cannot exceed remaining balance (${M(maxForConfirmed)}).`,
+        `Amount cannot exceed ${!isEditing && prevBal > 0 ? 'total balance due' : 'remaining balance'} (${M(maxForConfirmed)}).`,
       );
       return;
     }
 
     if (method === 'Cheque' && chequeStatus === 'pending' && amountNum > maxForConfirmed + 0.001) {
       setError(
-        `Cheque amount cannot exceed remaining balance (${M(maxForConfirmed)}).`,
+        `Cheque amount cannot exceed ${!isEditing && prevBal > 0 ? 'total balance due' : 'remaining balance'} (${M(maxForConfirmed)}).`,
       );
       return;
     }
@@ -208,7 +233,9 @@ export function PaymentModal({
   const projectedConfirmed = R(
     summary.confirmedPaid - prevConfirmedContribution + (countsAsConfirmed && amountNum > 0 ? amountNum : 0),
   );
-  const projectedBalance = R(Math.max(0, summary.total - projectedConfirmed));
+  const projectedBalance = isEditing
+    ? R(Math.max(0, summary.total - projectedConfirmed))
+    : R(Math.max(0, totalDue - (countsAsConfirmed && amountNum > 0 ? amountNum : 0)));
 
   return (
     <div
@@ -251,24 +278,57 @@ export function PaymentModal({
               {paymentStatusLabel(summary.status)}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div>
-              <div className="text-[11px] text-[var(--mut)]">Total bill</div>
-              <div className="text-sm font-bold">{M(summary.total)}</div>
+          {!isEditing && prevBal > 0 ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <div className="text-[11px] text-[var(--mut)]">This bill due</div>
+                  <div className="text-sm font-bold">{M(summary.balance)}</div>
+                  <div className="text-[10px] text-[var(--mut)]">Bill {M(summary.total)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--mut)]">Previous due</div>
+                  <div className="text-sm font-bold text-amber-700 dark:text-amber-300">
+                    {M(prevBal)}
+                  </div>
+                  <div className="text-[10px] text-[var(--mut)]">
+                    {openingDue > 0 ? `Incl. opening ${M(openingDue)}` : 'Earlier bills'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--mut)]">Total balance due</div>
+                  <div className="text-sm font-bold text-rose-700 dark:text-rose-300">
+                    {M(totalDue)}
+                  </div>
+                  <div className="text-[10px] text-[var(--mut)]">Bill + Prev</div>
+                </div>
+              </div>
+              {summary.confirmedPaid > 0 && (
+                <div className="text-[11px] text-[var(--mut)] text-center pt-1.5 border-t border-[var(--line)]">
+                  Paid on this bill: <span className="font-semibold text-emerald-700 dark:text-emerald-300">{M(summary.confirmedPaid)}</span>
+                </div>
+              )}
             </div>
-            <div>
-              <div className="text-[11px] text-[var(--mut)]">Confirmed paid</div>
-              <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
-                {M(summary.confirmedPaid)}
+          ) : (
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div>
+                <div className="text-[11px] text-[var(--mut)]">Total bill</div>
+                <div className="text-sm font-bold">{M(summary.total)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--mut)]">Confirmed paid</div>
+                <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                  {M(summary.confirmedPaid)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[var(--mut)]">Balance due</div>
+                <div className="text-sm font-bold text-rose-700 dark:text-rose-300">
+                  {M(summary.balance)}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-[11px] text-[var(--mut)]">Balance due</div>
-              <div className="text-sm font-bold text-rose-700 dark:text-rose-300">
-                {M(summary.balance)}
-              </div>
-            </div>
-          </div>
+          )}
           {summary.pendingCheque > 0 && (
             <div className="mt-2 pt-2 border-t border-[var(--line)] text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 text-center">
               Pending cheques (not yet cleared): {M(summary.pendingCheque)}
@@ -306,20 +366,34 @@ export function PaymentModal({
 
           {/* Amount */}
           <label className="block">
-            <span className="flex items-center justify-between text-xs font-semibold text-[var(--mut)] mb-1">
+            <span className="flex flex-wrap items-center justify-between gap-1 text-xs font-semibold text-[var(--mut)] mb-1">
               <span>{method === 'Cheque' ? 'Cheque amount ₹' : 'Payment amount ₹'}</span>
-              {maxForConfirmed > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAmountStr(maxForConfirmed.toFixed(2));
-                    resetConfirms();
-                  }}
-                  className="text-[var(--acc)] font-semibold cursor-pointer"
-                >
-                  Fill balance ({M(maxForConfirmed)})
-                </button>
-              )}
+              <span className="flex items-center gap-2">
+                {!isEditing && prevBal > 0 && summary.balance > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAmountStr(summary.balance.toFixed(2));
+                      resetConfirms();
+                    }}
+                    className="text-[var(--mut)] font-semibold underline cursor-pointer"
+                  >
+                    This bill ({M(summary.balance)})
+                  </button>
+                )}
+                {maxForConfirmed > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAmountStr(maxForConfirmed.toFixed(2));
+                      resetConfirms();
+                    }}
+                    className="text-[var(--acc)] font-semibold cursor-pointer"
+                  >
+                    Fill balance ({M(maxForConfirmed)})
+                  </button>
+                )}
+              </span>
             </span>
             <input
               type="text"
@@ -500,11 +574,35 @@ export function PaymentModal({
 
           {/* Live Projected Balance */}
           {amountNum > 0 && amountNum <= maxAllowed + 0.001 && (
-            <div className="flex items-center justify-between text-xs font-semibold px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--line)]">
-              <span className="text-[var(--mut)]">
-                {countsAsConfirmed ? 'Balance after this payment' : 'Balance remains until cleared'}
-              </span>
-              <span className="font-bold">{M(projectedBalance)}</span>
+            <div className="px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--line)] space-y-1">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="text-[var(--mut)]">
+                  {countsAsConfirmed
+                    ? !isEditing && prevBal > 0
+                      ? 'Total balance due after payment'
+                      : 'Balance after this payment'
+                    : 'Balance remains until cleared'}
+                </span>
+                <span className="font-bold">{M(projectedBalance)}</span>
+              </div>
+              {allocationPreview && (
+                <div className="text-[10px] font-medium text-[var(--mut)]">
+                  Clears:{' '}
+                  {[
+                    allocationPreview.openingCleared > 0
+                      ? `${M(allocationPreview.openingCleared)} opening due`
+                      : '',
+                    allocationPreview.priorCleared > 0
+                      ? `${M(allocationPreview.priorCleared)} earlier bill(s)`
+                      : '',
+                    allocationPreview.currentApplied > 0
+                      ? `${M(allocationPreview.currentApplied)} this bill`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              )}
             </div>
           )}
 
@@ -553,7 +651,7 @@ export function PaymentModal({
               disabled={busy}
               onClick={() => {
                 if (!busy && maxForConfirmed <= 0 && !isEditing && countsAsConfirmed) {
-                  onToast('This bill is already fully paid.');
+                  onToast('No balance due on this account.');
                 }
               }}
               className="flex-1 py-3 rounded-full text-sm font-bold bg-[var(--acc)] text-[var(--on)] cursor-pointer disabled:opacity-60"

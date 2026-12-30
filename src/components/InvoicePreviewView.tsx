@@ -13,13 +13,14 @@ import {
   chequeStatusBadgeClass,
   chequeStatusLabel,
   computeBillPaymentSummary,
+  computePreviousBalanceForBill,
   groupPaymentsByDate,
   isConfirmedPayment,
   paymentMethodBadgeClass,
   paymentStatusBadgeClass,
   paymentStatusLabel,
 } from '../lib/creditHelpers';
-import { canvasToPdfBlob, downloadBlob, M, nice, shareOrDownload } from '../lib/format';
+import { canvasToPdfBlob, downloadBlob, M, nice, R, shareOrDownload } from '../lib/format';
 import { renderSaleInvoiceCanvas } from '../lib/pdfRenderer';
 import type { SheetAction } from './SheetModal';
 
@@ -72,6 +73,10 @@ export function InvoicePreviewView({
   const paymentSummary = useMemo(
     () => computeBillPaymentSummary(sale, customerPayments),
     [sale, customerPayments],
+  );
+  const livePrev = useMemo(
+    () => computePreviousBalanceForBill(sale, sales, customerPayments),
+    [sale, sales, customerPayments],
   );
   const dailyGroups = useMemo(
     () => groupPaymentsByDate(paymentSummary.payments),
@@ -252,13 +257,24 @@ export function InvoicePreviewView({
           </div>
         </div>
 
+        {livePrev > 0 && (
+          <div className="flex items-center justify-between gap-2 text-xs rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2">
+            <span className="font-medium text-rose-700 dark:text-rose-300">
+              Previous balance: {M(livePrev)}
+            </span>
+            <span className="font-bold text-rose-700 dark:text-rose-300">
+              Total pending (incl. prev): {M(R(paymentSummary.balance + livePrev))}
+            </span>
+          </div>
+        )}
+
         {paymentSummary.pendingCheque > 0 && (
           <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 rounded-xl px-3 py-2">
             Pending cheque(s): {M(paymentSummary.pendingCheque)} (not counted as collected until cleared)
           </div>
         )}
 
-        {paymentSummary.balance > 0 && (
+        {R(paymentSummary.balance + livePrev) > 0 && (
           <button
             type="button"
             onClick={onRecordPayment}

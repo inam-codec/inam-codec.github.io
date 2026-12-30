@@ -127,7 +127,7 @@ export function PartyStatementView({
       .filter((s) => s.cust.toLowerCase() === matchedCustomer.name.toLowerCase())
       .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
 
-    const prevInit = N(list[0]?.prev);
+    const prevInit = Math.max(0, N(list[0]?.prev));
     let bal = R(
       list
         .filter((s) => s.date < from)
@@ -339,6 +339,12 @@ export function PartyStatementView({
                     </div>
                   </div>
                 </div>
+
+                {credit.openingBalance > 0 && (
+                  <div className="text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+                    Incl. manual opening / previous due: {M(credit.openingBalance)}
+                  </div>
+                )}
 
                 {credit.pendingCheques > 0 && (
                   <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 rounded-xl px-3 py-2">

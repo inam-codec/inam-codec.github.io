@@ -26,11 +26,12 @@ import {
   computeBillPaymentSummary,
   computeCustomerCreditSummary,
   computeDashboardFinancials,
+  computePreviousBalanceForBill,
   paymentMethodBadgeClass,
   paymentStatusBadgeClass,
   paymentStatusLabel,
 } from '../lib/creditHelpers';
-import { iso, M, N, nice, rs, todayIso } from '../lib/format';
+import { iso, M, N, nice, R, rs, todayIso } from '../lib/format';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeViewProps {
@@ -491,6 +492,8 @@ export function HomeView(props: HomeViewProps) {
           <div className="flex flex-col gap-2">
             {filteredSales.map((s) => {
               const summary = computeBillPaymentSummary(s, customerPayments);
+              const prevBal = computePreviousBalanceForBill(s, sales, customerPayments);
+              const combinedPending = R(summary.balance + prevBal);
               return (
                 <div
                   key={s.id}
@@ -532,13 +535,18 @@ export function HomeView(props: HomeViewProps) {
                       </div>
                       <div
                         className={`text-xs font-semibold ${
-                          summary.balance > 0
+                          combinedPending > 0
                             ? 'text-rose-700 dark:text-rose-300'
                             : 'text-[var(--mut)]'
                         }`}
                       >
-                        Balance {M(summary.balance)}
+                        Balance {M(combinedPending)}
                       </div>
+                      {prevBal > 0 && (
+                        <div className="text-[10px] font-medium text-[var(--mut)]">
+                          Bill {M(summary.balance)} + Prev {M(prevBal)}
+                        </div>
+                      )}
                       {summary.pendingCheque > 0 && (
                         <div>
                           <button
@@ -556,7 +564,7 @@ export function HomeView(props: HomeViewProps) {
                     </div>
                   </div>
                   <div className="flex justify-end items-center gap-1.5 mt-2">
-                    {summary.balance > 0 && (
+                    {combinedPending > 0 && (
                       <button
                         type="button"
                         onClick={(e) => {

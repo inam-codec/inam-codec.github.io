@@ -31,6 +31,7 @@ export function buildReceiptQrPayload(args: {
   custTotalPaid: number;
   custUnclear: number;
   custTotalDue: number;
+  custOpeningDue: number;
 }): string {
   const {
     receiptNo,
@@ -44,6 +45,7 @@ export function buildReceiptQrPayload(args: {
     custTotalPaid,
     custUnclear,
     custTotalDue,
+    custOpeningDue,
   } = args;
 
   const lines: string[] = [
@@ -70,6 +72,9 @@ export function buildReceiptQrPayload(args: {
     lines.push(`Ref/UTR: ${payment.referenceId}`);
   }
   lines.push(`This Bill: ${M(billTotal)} (Paid: ${M(billPaid)}, Due: ${M(billDue)})`);
+  if (custOpeningDue > 0) {
+    lines.push(`Opening / Manual Prev Due: ${M(custOpeningDue)}`);
+  }
   lines.push(`All Bills - Total Paid: ${M(custTotalPaid)}`);
   lines.push(`All Bills - Unclear: ${M(custUnclear)}`);
   lines.push(`All Bills - Total Due: ${M(custTotalDue)}`);
@@ -136,6 +141,7 @@ export async function renderPaymentReceiptCanvas(
   );
   const custTotalPaid = R(custSummary.totalPaid);
   const custUnclear = R(custSummary.pendingCheques);
+  const custOpeningDue = R(custSummary.openingBalance);
   const custTotalDue = R(custSummary.outstanding);
 
   const statusText =
@@ -192,8 +198,8 @@ export async function renderPaymentReceiptCanvas(
   y += extraChequeDate ? 110 : 82; // Date & Invoice row
   const payerCardH = hasRemarks ? 120 : 94;
   y += payerCardH + 20;
-  // Account summary card (All-bills Total Paid, Unclear, Total Due + This-bill compact note)
-  const summaryBoxH = 128;
+  // Account summary card (All-bills Total Paid, Unclear, Total Due + This-bill compact note + optional Opening Due)
+  const summaryBoxH = custOpeningDue > 0 ? 150 : 128;
   y += summaryBoxH + 18;
   const tearY = y + 8;
   const H = tearY + 308; // Real scannable QR code + scalloped bottom
@@ -415,6 +421,14 @@ export async function renderPaymentReceiptCanvas(
     billDue > 0 ? `Due ${M(billDue)}` : paymentStatusLabel(billSummary.status)
   }`;
   T(singleBillLine, centerX, cy + 115, 12, { c: '#4b4e5c', a: 'center', w: boxW - 24 });
+  if (custOpeningDue > 0) {
+    T(`Incl. manual opening / previous due: ${M(custOpeningDue)}`, centerX, cy + 137, 12, {
+      b: true,
+      c: '#be123c',
+      a: 'center',
+      w: boxW - 24,
+    });
+  }
 
   // Lower dashed tear line
   x.save();
@@ -440,6 +454,7 @@ export async function renderPaymentReceiptCanvas(
     custTotalPaid,
     custUnclear,
     custTotalDue,
+    custOpeningDue,
   });
 
   const qrDrawSize = 192;

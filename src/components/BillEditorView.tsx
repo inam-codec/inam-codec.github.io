@@ -1,5 +1,5 @@
 import { ArrowLeft, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BASE_PAYMENT_TYPES,
   GSTIN_PATTERN,
@@ -19,6 +19,7 @@ import {
 import {
   computeBillPaymentSummary,
   computePreviousBalanceForBill,
+  getCustomerEarliestBill,
   normalizePaymentMethod,
   paymentStatusBadgeClass,
   paymentStatusLabel,
@@ -41,6 +42,7 @@ interface BillEditorViewProps {
     bill: BillRecord,
     addMore: boolean,
     initialPayment?: InitialPaymentDraft | null,
+    manualOpeningDue?: string | null,
   ) => Promise<void>;
   onManagePayments?: (bill: BillRecord) => void;
   onAddPaymentType: (name: string) => Promise<void>;
@@ -126,9 +128,30 @@ export function BillEditorView(props: BillEditorViewProps) {
     return targetIdx >= 0 ? targetIdx > 0 : custBills.length > 0;
   }, [isPurchase, bill.cust, bill.id, sales]);
 
+  const earliestCustomerBill = useMemo(
+    () => (isPurchase ? null : getCustomerEarliestBill(bill.cust, sales)),
+    [isPurchase, bill.cust, sales],
+  );
+  const [manualOpeningInput, setManualOpeningInput] = useState<string>(
+    () => (!isPurchase && earliestCustomerBill ? earliestCustomerBill.prev || '' : ''),
+  );
+  useEffect(() => {
+    if (isPurchase) return;
+    setManualOpeningInput(earliestCustomerBill?.prev || '');
+  }, [isPurchase, earliestCustomerBill?.id, earliestCustomerBill?.prev]);
+
+  const openingOverride = hasPriorBills
+    ? manualOpeningInput.trim() === ''
+      ? 0
+      : Math.max(0, N(manualOpeningInput))
+    : undefined;
+
   const livePrevAmount = useMemo(
-    () => (isPurchase ? 0 : computePreviousBalanceForBill(bill, sales, customerPayments)),
-    [isPurchase, bill, sales, customerPayments],
+    () =>
+      isPurchase
+        ? 0
+        : computePreviousBalanceForBill(bill, sales, customerPayments, openingOverride),
+    [isPurchase, bill, sales, customerPayments, openingOverride],
   );
 
   const billOnlyBalance = R(Math.max(0, effectiveTotal - confirmedReceived));
@@ -338,6 +361,7 @@ export function BillEditorView(props: BillEditorViewProps) {
         },
         addMore,
         initialPayment,
+        !isPurchase && hasPriorBills ? manualOpeningInput.trim() : null,
       );
     } finally {
       setBusy(false);
@@ -847,29 +871,50 @@ export function BillEditorView(props: BillEditorViewProps) {
         )}
 
         {!isPurchase && (
-          <label className="block">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="text-xs font-semibold text-[var(--mut)]">
-                {hasPriorBills ? 'Previous due ₹' : 'Opening / Previous due ₹'}
-              </span>
-              {hasPriorBills && (
-                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  Auto-updated from previous bills
+          <div className="space-y-2.5">
+            <label className="block">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-xs font-semibold text-[var(--mut)]">
+                  {hasPriorBills ? 'Previous due ₹' : 'Opening / Previous due ₹'}
                 </span>
-              )}
-            </div>
-            <input
-              value={hasPriorBills ? (livePrevAmount ? String(livePrevAmount) : '0') : bill.prev}
-              readOnly={hasPriorBills}
-              inputMode="decimal"
-              onChange={(e) => {
-                if (!hasPriorBills) {
-                  setBill((b) => ({ ...b, prev: e.target.value }));
-                }
-              }}
-              className={`field-input ${hasPriorBills ? 'opacity-80 cursor-default' : ''}`}
-            />
-          </label>
+                {hasPriorBills && (
+                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    Auto-updated from previous bills
+                  </span>
+                )}
+              </div>
+              <input
+                value={hasPriorBills ? (livePrevAmount ? String(livePrevAmount) : '0') : bill.prev}
+                readOnly={hasPriorBills}
+                inputMode="decimal"
+                onChange={(e) => {
+                  if (!hasPriorBills) {
+                    setBill((b) => ({ ...b, prev: e.target.value }));
+                  }
+                }}
+                className={`field-input ${hasPriorBills ? 'opacity-80 cursor-default' : ''}`}
+              />
+            </label>
+            {hasPriorBills && (
+              <label className="block">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-xs font-semibold text-[var(--mut)]">
+                    Manual opening / previous due ₹
+                  </span>
+                  <span className="text-[10px] font-medium text-[var(--mut)]">
+                    Synced to all bills &amp; receipts
+                  </span>
+                </div>
+                <input
+                  value={manualOpeningInput}
+                  inputMode="decimal"
+                  placeholder="0"
+                  onChange={(e) => setManualOpeningInput(e.target.value)}
+                  className="field-input"
+                />
+              </label>
+            )}
+          </div>
         )}
 
         {!isPurchase && (
