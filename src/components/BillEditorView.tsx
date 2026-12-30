@@ -18,6 +18,7 @@ import {
 } from '../types/billing';
 import {
   computeBillPaymentSummary,
+  computePreviousBalanceForBill,
   normalizePaymentMethod,
   paymentStatusBadgeClass,
   paymentStatusLabel,
@@ -114,8 +115,24 @@ export function BillEditorView(props: BillEditorViewProps) {
     : countsImmediately
       ? enteredReceived
       : 0;
+  const hasPriorBills = useMemo(() => {
+    if (isPurchase) return false;
+    const nameLower = bill.cust.trim().toLowerCase();
+    if (!nameLower) return false;
+    const custBills = [...sales]
+      .filter((s) => s.cust.trim().toLowerCase() === nameLower)
+      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id));
+    const targetIdx = custBills.findIndex((s) => s.id === bill.id);
+    return targetIdx >= 0 ? targetIdx > 0 : custBills.length > 0;
+  }, [isPurchase, bill.cust, bill.id, sales]);
+
+  const livePrevAmount = useMemo(
+    () => (isPurchase ? 0 : computePreviousBalanceForBill(bill, sales, customerPayments)),
+    [isPurchase, bill, sales, customerPayments],
+  );
+
   const billOnlyBalance = R(Math.max(0, effectiveTotal - confirmedReceived));
-  const balanceDue = R(effectiveTotal + (isPurchase ? 0 : N(bill.prev)) - confirmedReceived);
+  const balanceDue = R(effectiveTotal + (isPurchase ? 0 : livePrevAmount) - confirmedReceived);
   const liveStatus =
     effectiveTotal <= 0 || billOnlyBalance <= 0
       ? 'paid'
@@ -144,10 +161,11 @@ export function BillEditorView(props: BillEditorViewProps) {
   );
 
   const customerPrevBalance = (name: string): string => {
-    const l = sales
-      .filter((s) => s.cust.toLowerCase() === name.toLowerCase() && s.id !== bill.id)
-      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
-    const bal = R(l.reduce((a, s) => a + s.due, N(l[0]?.prev)));
+    const bal = computePreviousBalanceForBill(
+      { ...bill, cust: name },
+      sales,
+      customerPayments,
+    );
     return bal ? String(bal) : '';
   };
 
@@ -300,7 +318,13 @@ export function BillEditorView(props: BillEditorViewProps) {
           gstin: isPurchase ? cleanedGstin : undefined,
           eway: bill.eway.trim(),
           ship: isPurchase ? '' : bill.ship.trim(),
-          prev: isPurchase ? '' : bill.prev.trim(),
+          prev: isPurchase
+            ? ''
+            : hasPriorBills
+              ? livePrevAmount
+                ? livePrevAmount.toFixed(2)
+                : ''
+              : bill.prev.trim(),
           tot: totNum.toFixed(2),
           total: totNum,
           rc: rcFinal,
@@ -824,14 +848,26 @@ export function BillEditorView(props: BillEditorViewProps) {
 
         {!isPurchase && (
           <label className="block">
-            <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
-              Previous due ₹
-            </span>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-xs font-semibold text-[var(--mut)]">
+                {hasPriorBills ? 'Previous due ₹' : 'Opening / Previous due ₹'}
+              </span>
+              {hasPriorBills && (
+                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Auto-updated from previous bills
+                </span>
+              )}
+            </div>
             <input
-              value={bill.prev}
+              value={hasPriorBills ? (livePrevAmount ? String(livePrevAmount) : '0') : bill.prev}
+              readOnly={hasPriorBills}
               inputMode="decimal"
-              onChange={(e) => setBill((b) => ({ ...b, prev: e.target.value }))}
-              className="field-input"
+              onChange={(e) => {
+                if (!hasPriorBills) {
+                  setBill((b) => ({ ...b, prev: e.target.value }));
+                }
+              }}
+              className={`field-input ${hasPriorBills ? 'opacity-80 cursor-default' : ''}`}
             />
           </label>
         )}

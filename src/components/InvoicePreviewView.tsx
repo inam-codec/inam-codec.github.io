@@ -25,6 +25,7 @@ import type { SheetAction } from './SheetModal';
 
 interface InvoicePreviewViewProps {
   sale: BillRecord;
+  sales: BillRecord[];
   profile: BusinessProfile;
   customers: Customer[];
   customerPayments: CustomerPayment[];
@@ -44,6 +45,7 @@ interface InvoicePreviewViewProps {
 
 export function InvoicePreviewView({
   sale,
+  sales,
   profile,
   customers,
   customerPayments,
@@ -82,8 +84,17 @@ export function InvoicePreviewView({
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    void renderSaleInvoiceCanvas(canvasRef.current, sale, profile, customers, bank, color);
-  }, [sale, profile, customers, bank, color]);
+    void renderSaleInvoiceCanvas(
+      canvasRef.current,
+      sale,
+      profile,
+      customers,
+      bank,
+      color,
+      sales,
+      customerPayments,
+    );
+  }, [sale, sales, profile, customers, customerPayments, bank, color]);
 
   const sendFile = async (type: 'png' | 'pdf') => {
     const cv = canvasRef.current;

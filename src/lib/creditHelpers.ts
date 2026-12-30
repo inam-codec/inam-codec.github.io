@@ -211,6 +211,38 @@ export function computeCustomerCreditSummary(
   };
 }
 
+/**
+ * Computes a customer's live previous balance strictly before `targetBill`
+ * (or across all existing bills for an unsaved new bill), using confirmed
+ * payments only so pending/uncleared cheques are excluded until cleared.
+ */
+export function computePreviousBalanceForBill(
+  targetBill: Pick<BillRecord, 'id' | 'cust' | 'date' | 'no' | 'prev'>,
+  allSales: BillRecord[],
+  allPayments: CustomerPayment[],
+): number {
+  const nameLower = targetBill.cust.trim().toLowerCase();
+  if (!nameLower) return R(Math.max(0, N(targetBill.prev)));
+
+  const custBills = [...allSales]
+    .filter((s) => s.cust.trim().toLowerCase() === nameLower)
+    .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no) || a.id.localeCompare(b.id));
+
+  const targetIdx = custBills.findIndex((s) => s.id === targetBill.id);
+  const priorBills = targetIdx >= 0 ? custBills.slice(0, targetIdx) : custBills;
+
+  // First bill for this customer keeps any manually entered opening balance.
+  if (priorBills.length === 0) {
+    return R(Math.max(0, N(targetBill.prev)));
+  }
+
+  let prev = Math.max(0, N(priorBills[0].prev));
+  for (const s of priorBills) {
+    prev += computeBillPaymentSummary(s, allPayments).balance;
+  }
+  return R(prev);
+}
+
 export interface CustomerBalanceRow {
   name: string;
   customerId?: string;

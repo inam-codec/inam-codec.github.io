@@ -4,8 +4,10 @@ import {
   type BillRecord,
   type BusinessProfile,
   type Customer,
+  type CustomerPayment,
   type Supplier,
 } from '../types/billing';
+import { computeBillPaymentSummary, computePreviousBalanceForBill } from './creditHelpers';
 import { canvasToPdfBlob, eqUnit, loadImage, M, N, R, stateOf, words } from './format';
 
 function pickSafeScale(logicalW: number, estLogicalH: number, targetScale = 2.5): number {
@@ -21,6 +23,8 @@ export async function renderSaleInvoiceCanvas(
   customers: Customer[],
   bank: BankDetails,
   color: string,
+  allSales: BillRecord[] = [],
+  allPayments: CustomerPayment[] = [],
 ): Promise<void> {
   const [logo, sign] = await Promise.all([loadImage(business.logo), loadImage(business.sign)]);
   const W = 1000;
@@ -227,13 +231,20 @@ export async function renderSaleInvoiceCanvas(
       kv(`CGST@${rt / 2}%`, R(a - half));
     }
   }
-  const rec = sale.rc ? N(sale.rv) : 0;
+  const liveSummary =
+    allPayments.length > 0 ? computeBillPaymentSummary(sale, allPayments) : null;
+  const rec = liveSummary ? liveSummary.confirmedPaid : sale.rc ? N(sale.rv) : 0;
+  const billDue = liveSummary ? liveSummary.balance : sale.due;
+  const livePrev =
+    allSales.length > 0
+      ? computePreviousBalanceForBill(sale, allSales, allPayments)
+      : N(sale.prev);
   kv('Total', sale.total, true);
   kv('Received', rec);
-  kv('Balance', sale.due);
+  kv('Balance', billDue);
   if (disc) kv('You saved', disc);
-  kv('Previous balance', N(sale.prev));
-  kv('Current balance', R(sale.due + N(sale.prev)), true);
+  kv('Previous balance', livePrev);
+  kv('Current balance', R(billDue + livePrev), true);
 
   T('Invoice amount in words', 40, y, 18, { b: true });
   let a = P(words(sale.total), 40, y + 28, 470);

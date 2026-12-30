@@ -15,6 +15,7 @@ interface PaymentReceiptModalProps {
   bill: BillRecord;
   profile: BusinessProfile;
   customers: Customer[];
+  allSales: BillRecord[];
   allPayments: CustomerPayment[];
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -25,6 +26,7 @@ export function PaymentReceiptModal({
   bill,
   profile,
   customers,
+  allSales,
   allPayments,
   onClose,
   onToast,
@@ -34,7 +36,6 @@ export function PaymentReceiptModal({
   const [rendering, setRendering] = useState(true);
   const [isPrinting, setIsPrinting] = useState(true);
 
-  const billPayments = allPayments.filter((p) => p.billId === bill.id);
   const receiptNo = buildReceiptNumber(payment);
 
   useEffect(() => {
@@ -48,7 +49,8 @@ export function PaymentReceiptModal({
         bill,
         profile,
         customers,
-        billPayments,
+        allSales,
+        allPayments,
         color,
       );
       if (active) setRendering(false);
@@ -57,8 +59,7 @@ export function PaymentReceiptModal({
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payment, bill, profile, customers, allPayments, color]);
+  }, [payment, bill, profile, customers, allSales, allPayments, color]);
 
   const replayPrint = () => {
     setIsPrinting(false);

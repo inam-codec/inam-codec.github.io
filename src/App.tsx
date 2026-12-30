@@ -750,6 +750,8 @@ function BillingApp() {
       data.customers,
       data.bank,
       '#0b6e5f',
+      data.sales,
+      data.customerPayments,
     );
     const save = (type: 'png' | 'pdf') => {
       closeSheet();
@@ -793,6 +795,8 @@ function BillingApp() {
       data.customers,
       data.bank,
       '#0b6e5f',
+      data.sales,
+      data.customerPayments,
     );
     const send = async (type: 'png' | 'pdf') => {
       closeSheet();
@@ -1699,6 +1703,7 @@ function BillingApp() {
       {screen === 'inv' && previewSale && (
         <InvoicePreviewView
           sale={previewSale}
+          sales={data.sales}
           profile={data.profile}
           customers={data.customers}
           customerPayments={data.customerPayments}
@@ -1967,6 +1972,7 @@ function BillingApp() {
           bill={receiptModal.bill}
           profile={data.profile}
           customers={data.customers}
+          allSales={data.sales}
           allPayments={data.customerPayments}
           onClose={() => setReceiptModal({ open: false, payment: null, bill: null })}
           onToast={showToast}
