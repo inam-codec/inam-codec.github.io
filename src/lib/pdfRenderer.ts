@@ -8,6 +8,12 @@ import {
 } from '../types/billing';
 import { canvasToPdfBlob, eqUnit, loadImage, M, N, R, stateOf, words } from './format';
 
+function pickSafeScale(logicalW: number, estLogicalH: number, targetScale = 2.5): number {
+  const maxPixels = 14_500_000; // safely below iOS/mobile WebView ~16.7M canvas limit
+  const maxByArea = Math.sqrt(maxPixels / (logicalW * Math.max(1, estLogicalH)));
+  return Math.max(1.5, Math.min(targetScale, maxByArea));
+}
+
 export async function renderSaleInvoiceCanvas(
   canvas: HTMLCanvasElement,
   sale: BillRecord,
@@ -18,12 +24,18 @@ export async function renderSaleInvoiceCanvas(
 ): Promise<void> {
   const [logo, sign] = await Promise.all([loadImage(business.logo), loadImage(business.sign)]);
   const W = 1000;
-  canvas.width = W;
-  canvas.height = 4000;
-  const x = canvas.getContext('2d');
+  const estH = Math.max(1414, 960 + sale.items.length * 56 + 240);
+  const SCALE = pickSafeScale(W, estH, 2.5);
+  const scratch = document.createElement('canvas');
+  scratch.width = Math.round(W * SCALE);
+  scratch.height = Math.round(estH * SCALE);
+  const x = scratch.getContext('2d');
   if (!x) return;
+  x.scale(SCALE, SCALE);
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
   x.fillStyle = '#fff';
-  x.fillRect(0, 0, W, 4000);
+  x.fillRect(0, 0, W, estH);
 
   const T = (
     t: string,
@@ -255,10 +267,17 @@ export async function renderSaleInvoiceCanvas(
   }
   T('Authorised signatory', 950, y + 135, 18, { a: 'right', b: true });
 
-  const H = Math.ceil(Math.max(z, y + 165, 1414));
-  const img = x.getImageData(0, 0, W, H);
-  canvas.height = H;
-  x.putImageData(img, 0, 0);
+  const H = Math.min(estH, Math.ceil(Math.max(z, y + 165, 1414)));
+  const outW = Math.round(W * SCALE);
+  const outH = Math.round(H * SCALE);
+  canvas.width = outW;
+  canvas.height = outH;
+  const outCtx = canvas.getContext('2d');
+  if (outCtx) {
+    outCtx.fillStyle = '#fff';
+    outCtx.fillRect(0, 0, outW, outH);
+    outCtx.drawImage(scratch, 0, 0, outW, outH, 0, 0, outW, outH);
+  }
 }
 
 export async function renderPurchaseBillPdf(
@@ -270,14 +289,19 @@ export async function renderPurchaseBillPdf(
   const v = suppliers.find((s) => s.name.toLowerCase() === b.cust.toLowerCase());
   const g = b.gstin || v?.gstin || '';
   const [sign, logo] = await Promise.all([loadImage(business.sign), loadImage(business.logo)]);
-  const c = document.createElement('canvas');
   const W = 1000;
+  const estH = Math.max(1414, 1020 + b.items.length * 76 + 260);
+  const SCALE = pickSafeScale(W, estH, 2.5);
   const col = '#8f89dc';
-  c.width = W;
-  c.height = 5000;
-  const x = c.getContext('2d')!;
+  const scratch = document.createElement('canvas');
+  scratch.width = Math.round(W * SCALE);
+  scratch.height = Math.round(estH * SCALE);
+  const x = scratch.getContext('2d')!;
+  x.scale(SCALE, SCALE);
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
   x.fillStyle = '#fff';
-  x.fillRect(0, 0, W, 5000);
+  x.fillRect(0, 0, W, estH);
 
   const T = (
     t: string,
@@ -486,9 +510,15 @@ export async function renderPurchaseBillPdf(
   }
   T('Authorized Signatory', 700, y + 130, 17, { b: true });
 
-  const H = Math.ceil(Math.max(y + 170, 1414));
-  const img = x.getImageData(0, 0, W, H);
-  c.height = H;
-  x.putImageData(img, 0, 0);
+  const H = Math.min(estH, Math.ceil(Math.max(y + 170, 1414)));
+  const outW = Math.round(W * SCALE);
+  const outH = Math.round(H * SCALE);
+  const c = document.createElement('canvas');
+  c.width = outW;
+  c.height = outH;
+  const outCtx = c.getContext('2d')!;
+  outCtx.fillStyle = '#fff';
+  outCtx.fillRect(0, 0, outW, outH);
+  outCtx.drawImage(scratch, 0, 0, outW, outH, 0, 0, outW, outH);
   return canvasToPdfBlob(c);
 }

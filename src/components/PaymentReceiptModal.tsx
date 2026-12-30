@@ -78,12 +78,14 @@ export function PaymentReceiptModal({
     const cv = canvasRef.current;
     if (!cv) return null;
     // Composite transparent notches & scalloped bottom onto soft paper backdrop so JPEG PDF has no black corners
-    const pad = 28;
+    const pad = Math.round(cv.width * 0.04);
     const flat = document.createElement('canvas');
     flat.width = cv.width + pad * 2;
     flat.height = cv.height + pad * 2;
     const fctx = flat.getContext('2d');
     if (!fctx) return canvasToPdfBlob(cv);
+    fctx.imageSmoothingEnabled = true;
+    fctx.imageSmoothingQuality = 'high';
     fctx.fillStyle = '#f4f5f8';
     fctx.fillRect(0, 0, flat.width, flat.height);
     fctx.drawImage(cv, pad, pad);

@@ -162,13 +162,17 @@ export function PartyStatementView({
 
   const exportPdf = () => {
     if (!data) return onToast('Select a party first.');
+    const scale = 2;
+    const W = 1000;
+    const H = Math.max(1414, 260 + data.rows.length * 34);
     const c = document.createElement('canvas');
-    c.width = 1000;
-    c.height = Math.max(1414, 260 + data.rows.length * 34);
+    c.width = W * scale;
+    c.height = H * scale;
     const x = c.getContext('2d')!;
+    x.scale(scale, scale);
     x.fillStyle = '#fff';
-    x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = '#000';
+    x.fillRect(0, 0, W, H);
+    x.fillStyle = '#111';
     const T = (t: string, a: number, y: number, right?: boolean) => {
       x.textAlign = right ? 'right' : 'left';
       x.fillText(t, a, y);

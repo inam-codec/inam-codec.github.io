@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import type {
   BillRecord,
   BusinessProfile,
@@ -14,40 +15,58 @@ export function buildReceiptNumber(payment: CustomerPayment): string {
   return `RCPT-${billPart || 'INV'}-${datePart || '00'}-${idPart}`;
 }
 
-function drawBarcode(
-  ctx: CanvasRenderingContext2D,
-  code: string,
-  centerX: number,
-  topY: number,
-  totalWidth: number,
-  barHeight: number,
-): void {
-  // Deterministic crisp EAN/Code-like vertical bar pattern derived from the receipt ID
-  const bits: number[] = [1, 0, 1]; // start guard
-  for (let i = 0; i < code.length; i++) {
-    const c = code.charCodeAt(i);
-    for (let b = 0; b < 6; b++) {
-      bits.push(((c >> b) ^ (i + b)) & 1);
-    }
-    bits.push(i % 2 === 0 ? 0 : 1);
+export function buildReceiptQrPayload(args: {
+  receiptNo: string;
+  statusText: string;
+  business: BusinessProfile;
+  payment: CustomerPayment;
+  bill: BillRecord;
+  billTotal: number;
+  totalConfirmedPaid: number;
+  remainingBalance: number;
+}): string {
+  const {
+    receiptNo,
+    statusText,
+    business,
+    payment,
+    bill,
+    billTotal,
+    totalConfirmedPaid,
+    remainingBalance,
+  } = args;
+
+  const lines: string[] = [
+    'PAYMENT RECEIPT',
+    `Business: ${business.name || 'Business'}`,
+    ...(business.phone ? [`Phone: ${business.phone}`] : []),
+    ...(business.gstin ? [`GSTIN: ${business.gstin}`] : []),
+    `Receipt ID: ${receiptNo}`,
+    `Status: ${statusText}`,
+    `Invoice No: ${payment.billNo || `${bill.pre}${bill.no}`}`,
+    `Customer: ${payment.customerName || bill.cust}`,
+    `Amount: ${M(payment.amount)}`,
+    `Method: ${payment.method}`,
+    `Payment Date: ${nice(payment.date)}`,
+  ];
+
+  if (payment.method === 'Cheque') {
+    if (payment.chequeNumber) lines.push(`Cheque No: ${payment.chequeNumber}`);
+    if (payment.chequeBank) lines.push(`Bank: ${payment.chequeBank}`);
+    if (payment.chequeDate) lines.push(`Cheque Date: ${nice(payment.chequeDate)}`);
+    if (payment.clearedDate) lines.push(`Cleared On: ${nice(payment.clearedDate)}`);
   }
-  bits.push(1, 0, 1, 0, 1); // end guard
-
-  const unitW = totalWidth / bits.length;
-  const startX = centerX - totalWidth / 2;
-
-  ctx.fillStyle = '#111116';
-  for (let i = 0; i < bits.length; i++) {
-    if (!bits[i]) continue;
-    const isGuard = i < 3 || i >= bits.length - 5;
-    const h = isGuard ? barHeight + 8 : barHeight;
-    ctx.fillRect(startX + i * unitW, topY, Math.max(1.5, unitW * 0.9), h);
+  if (payment.referenceId) {
+    lines.push(`Ref/UTR: ${payment.referenceId}`);
+  }
+  lines.push(`Bill Total: ${M(billTotal)}`);
+  lines.push(`Total Paid: ${M(totalConfirmedPaid)}`);
+  lines.push(`Balance Due: ${M(remainingBalance)}`);
+  if (payment.remarks?.trim()) {
+    lines.push(`Remarks: ${payment.remarks.trim()}`);
   }
 
-  ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = '#2c2e38';
-  ctx.textAlign = 'center';
-  ctx.fillText(code, centerX, topY + barHeight + 28, totalWidth + 40);
+  return lines.join('\n');
 }
 
 export async function renderPaymentReceiptCanvas(
@@ -61,12 +80,17 @@ export async function renderPaymentReceiptCanvas(
 ): Promise<void> {
   const logo = await loadImage(business.logo);
 
+  const SCALE = 3; // 3x ultra-HD (1920px wide) for crisp mobile preview, WhatsApp shares & prints
   const W = 640;
   const maxH = 1260;
-  canvas.width = W;
-  canvas.height = maxH;
-  const x = canvas.getContext('2d');
+  const scratch = document.createElement('canvas');
+  scratch.width = W * SCALE;
+  scratch.height = maxH * SCALE;
+  const x = scratch.getContext('2d');
   if (!x) return;
+  x.scale(SCALE, SCALE);
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
 
   // Transparent outer canvas so rounded corners, side notches & scalloped bottom look authentic
   x.clearRect(0, 0, W, maxH);
@@ -154,7 +178,7 @@ export async function renderPaymentReceiptCanvas(
   y += payerCardH + 22;
   y += 80; // Mini balance strip
   const tearY = y + 22;
-  const H = tearY + 188; // Barcode + scalloped bottom
+  const H = tearY + 314; // Real scannable QR code + scalloped bottom
 
   // Draw crisp ticket silhouette path with rounded top, side notches, and scalloped bottom
   const drawTicketShape = () => {
@@ -272,15 +296,15 @@ export async function renderPaymentReceiptCanvas(
   let cy = notchY + 56;
 
   // Row 1: RECEIPT ID | Amount
-  T('RECEIPT ID', padX, cy, 13, { b: true, c: '#8a8d9b' });
-  T('AMOUNT', W - padX, cy, 13, { b: true, c: '#8a8d9b', a: 'right' });
+  T('RECEIPT ID', padX, cy, 13, { b: true, c: '#5c5f6e' });
+  T('AMOUNT', W - padX, cy, 13, { b: true, c: '#5c5f6e', a: 'right' });
   T(receiptNo, padX, cy + 32, 20, { b: true, w: 300 });
   T(M(payment.amount), W - padX, cy + 34, 28, { b: true, c: color, a: 'right', w: 220 });
   cy += 82;
 
   // Row 2: DATE | INVOICE NO.
-  T('PAYMENT DATE', padX, cy, 13, { b: true, c: '#8a8d9b' });
-  T('INVOICE NO.', W - padX, cy, 13, { b: true, c: '#8a8d9b', a: 'right' });
+  T('PAYMENT DATE', padX, cy, 13, { b: true, c: '#5c5f6e' });
+  T('INVOICE NO.', W - padX, cy, 13, { b: true, c: '#5c5f6e', a: 'right' });
   T(nice(payment.date), padX, cy + 30, 20, { b: true });
   T(payment.billNo || `${bill.pre}${bill.no}`, W - padX, cy + 30, 20, {
     b: true,
@@ -294,7 +318,7 @@ export async function renderPaymentReceiptCanvas(
     ]
       .filter(Boolean)
       .join(' · ');
-    T(chqMeta, padX, cy + 56, 15, { c: '#6c6e7b', w: W - padX * 2 });
+    T(chqMeta, padX, cy + 56, 15, { c: '#4b4e5c', w: W - padX * 2 });
     cy += 112;
   } else {
     cy += 84;
@@ -322,10 +346,10 @@ export async function renderPaymentReceiptCanvas(
     b: true,
     w: W - padX * 2 - 96,
   });
-  T(detailLine, padX + 78, cy + 68, 15, { c: '#5b5e6c', w: W - padX * 2 - 96 });
+  T(detailLine, padX + 78, cy + 68, 15, { c: '#454856', w: W - padX * 2 - 96 });
   if (hasRemarks) {
     T(`“${payment.remarks.trim()}”`, padX + 78, cy + 96, 14, {
-      c: '#6c6e7b',
+      c: '#555866',
       w: W - padX * 2 - 96,
     });
   }
@@ -337,7 +361,7 @@ export async function renderPaymentReceiptCanvas(
   x.beginPath();
   x.roundRect(padX, cy, W - padX * 2, 74, 16);
   x.fill();
-  x.strokeStyle = '#eceef5';
+  x.strokeStyle = '#e0e3ec';
   x.lineWidth = 1.5;
   x.stroke();
 
@@ -352,10 +376,10 @@ export async function renderPaymentReceiptCanvas(
   ];
   stats.forEach(([label, val, vc], i) => {
     const sx = padX + colW * i + colW / 2;
-    T(label, sx, cy + 28, 11, { b: true, c: '#8a8d9b', a: 'center' });
+    T(label, sx, cy + 28, 12, { b: true, c: '#5c5f6e', a: 'center' });
     T(val, sx, cy + 54, 18, { b: true, c: vc, a: 'center', w: colW - 14 });
     if (i > 0) {
-      x.strokeStyle = '#e6e8f0';
+      x.strokeStyle = '#e0e3ec';
       x.beginPath();
       x.moveTo(padX + colW * i, cy + 16);
       x.lineTo(padX + colW * i, cy + 58);
@@ -374,13 +398,58 @@ export async function renderPaymentReceiptCanvas(
   x.stroke();
   x.restore();
 
-  // Crisp Barcode & ID
-  drawBarcode(x, receiptNo, centerX, tearY + 34, 410, 76);
+  // Real scannable QR code encoding full plain-text receipt details
+  const qrPayload = buildReceiptQrPayload({
+    receiptNo,
+    statusText,
+    business,
+    payment,
+    bill,
+    billTotal,
+    totalConfirmedPaid,
+    remainingBalance,
+  });
+
+  const qrDrawSize = 196;
+  const qrX = centerX - qrDrawSize / 2;
+  const qrY = tearY + 22;
+
+  const qrCanvas = document.createElement('canvas');
+  await QRCode.toCanvas(qrCanvas, qrPayload, {
+    width: qrDrawSize * SCALE,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: {
+      dark: '#111116',
+      light: '#ffffff',
+    },
+  });
+
+  // Subtle clean frame around QR code
+  x.fillStyle = '#ffffff';
+  x.strokeStyle = '#dfe2ec';
+  x.lineWidth = 2;
+  x.beginPath();
+  x.roundRect(qrX - 6, qrY - 6, qrDrawSize + 12, qrDrawSize + 12, 16);
+  x.fill();
+  x.stroke();
+
+  // Disable smoothing for razor-sharp crisp QR squares
+  x.save();
+  x.imageSmoothingEnabled = false;
+  x.drawImage(qrCanvas, qrX, qrY, qrDrawSize, qrDrawSize);
+  x.restore();
+
+  T('Scan QR to view receipt details', centerX, qrY + qrDrawSize + 28, 14, {
+    b: true,
+    c: '#454856',
+    a: 'center',
+  });
 
   if (business.gstin) {
-    T(`GSTIN: ${business.gstin}`, centerX, H - 38, 13, { c: '#8a8d9b', a: 'center' });
+    T(`GSTIN: ${business.gstin}`, centerX, H - 38, 13, { c: '#5c5f6e', a: 'center' });
   } else {
-    T('Computer-generated payment receipt', centerX, H - 38, 13, { c: '#8a8d9b', a: 'center' });
+    T(receiptNo, centerX, H - 38, 13, { c: '#5c5f6e', a: 'center' });
   }
 
   x.restore();
@@ -388,13 +457,20 @@ export async function renderPaymentReceiptCanvas(
   // Subtle light border outline around ticket silhouette for crisp white-on-white PDF export
   x.save();
   drawTicketShape();
-  x.strokeStyle = '#e8eaf2';
+  x.strokeStyle = '#e0e3ec';
   x.lineWidth = 2;
   x.stroke();
   x.restore();
 
-  // Crop canvas tightly to final ticket height
-  const snapshot = x.getImageData(0, 0, W, Math.min(maxH, H));
-  canvas.height = Math.min(maxH, H);
-  x.putImageData(snapshot, 0, 0);
+  // Copy cropped ultra-HD ticket onto target canvas
+  const finalLogicalH = Math.min(maxH, H);
+  const outW = W * SCALE;
+  const outH = Math.round(finalLogicalH * SCALE);
+  canvas.width = outW;
+  canvas.height = outH;
+  const outCtx = canvas.getContext('2d');
+  if (outCtx) {
+    outCtx.clearRect(0, 0, outW, outH);
+    outCtx.drawImage(scratch, 0, 0, outW, outH, 0, 0, outW, outH);
+  }
 }

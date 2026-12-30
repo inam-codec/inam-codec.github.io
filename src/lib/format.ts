@@ -155,7 +155,7 @@ export function compressImage(
 }
 
 export function canvasToPdfBlob(c: HTMLCanvasElement): Blob {
-  const j = atob(c.toDataURL('image/jpeg', 0.92).split(',')[1]);
+  const j = atob(c.toDataURL('image/jpeg', 0.98).split(',')[1]);
   const w = 595;
   const h = Math.round((595 * c.height) / c.width);
   const d = `q ${w} 0 0 ${h} 0 0 cm /I Do Q`;
@@ -183,13 +183,17 @@ export function canvasToPdfBlob(c: HTMLCanvasElement): Blob {
 }
 
 export function textPdfBlob(businessName: string, title: string, lines: string[]): Blob {
+  const scale = 2;
+  const W = 1000;
+  const H = Math.max(1414, 200 + lines.length * 32);
   const c = document.createElement('canvas');
-  c.width = 1000;
-  c.height = Math.max(1414, 200 + lines.length * 32);
+  c.width = W * scale;
+  c.height = H * scale;
   const x = c.getContext('2d')!;
+  x.scale(scale, scale);
   x.fillStyle = '#fff';
-  x.fillRect(0, 0, c.width, c.height);
-  x.fillStyle = '#000';
+  x.fillRect(0, 0, W, H);
+  x.fillStyle = '#111';
   x.font = 'bold 26px system-ui, sans-serif';
   x.fillText(businessName || 'Business', 40, 60, 920);
   x.fillText(title, 40, 100, 920);
