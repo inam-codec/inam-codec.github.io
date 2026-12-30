@@ -5,6 +5,7 @@ import {
   Home,
   Menu,
   MoreVertical,
+  Plus,
   RefreshCw,
   Share2,
   Sparkles,
@@ -16,15 +17,27 @@ import {
   type BillRecord,
   type BusinessProfile,
   type Customer,
+  type CustomerPayment,
   type GstReportName,
 } from '../types/billing';
-import { iso, M, N, nice, R, rs } from '../lib/format';
+import {
+  chequeStatusBadgeClass,
+  chequeStatusLabel,
+  computeBillPaymentSummary,
+  computeCustomerCreditSummary,
+  computeDashboardFinancials,
+  paymentMethodBadgeClass,
+  paymentStatusBadgeClass,
+  paymentStatusLabel,
+} from '../lib/creditHelpers';
+import { iso, M, N, nice, rs, todayIso } from '../lib/format';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeViewProps {
   profile: BusinessProfile;
   sales: BillRecord[];
   customers: Customer[];
+  customerPayments: CustomerPayment[];
   homeTab: 'tx' | 'parties' | 'menu';
   firmsCount?: number;
   syncing?: boolean;
@@ -35,6 +48,9 @@ interface HomeViewProps {
   onNewSale: () => void;
   onScanBill?: () => void;
   onEditSale: (s: BillRecord) => void;
+  onOpenSalePayments: (s: BillRecord) => void;
+  onRecordPayment: (s: BillRecord) => void;
+  onOpenPaymentHistory: () => void;
   onDownloadSale: (s: BillRecord) => void;
   onShareSale: (s: BillRecord) => void;
   onMoreSale: (s: BillRecord) => void;
@@ -57,6 +73,7 @@ export function HomeView(props: HomeViewProps) {
     profile,
     sales,
     customers,
+    customerPayments,
     homeTab,
     firmsCount = 1,
     syncing,
@@ -67,6 +84,9 @@ export function HomeView(props: HomeViewProps) {
     onNewSale,
     onScanBill,
     onEditSale,
+    onOpenSalePayments,
+    onRecordPayment,
+    onOpenPaymentHistory,
     onDownloadSale,
     onShareSale,
     onMoreSale,
@@ -115,6 +135,11 @@ export function HomeView(props: HomeViewProps) {
     return h < 12 ? 'Good morning,' : h < 17 ? 'Good afternoon,' : 'Good evening,';
   }, []);
 
+  const financials = useMemo(
+    () => computeDashboardFinancials(sales, customers, customerPayments, todayIso()),
+    [sales, customers, customerPayments],
+  );
+
   const stats = useMemo(() => {
     const now = new Date();
     const curKey = iso(new Date(now.getFullYear(), now.getMonth(), 1)).slice(0, 7);
@@ -123,11 +148,10 @@ export function HomeView(props: HomeViewProps) {
     const prevBills = sales.filter((s) => s.date.startsWith(prevKey));
     const curTotal = curBills.reduce((a, s) => a + s.total, 0);
     const prevTotal = prevBills.reduce((a, s) => a + s.total, 0);
-    const dueTotal = sales.reduce((a, s) => a + s.due, 0);
     const change = prevTotal
       ? `, ${curTotal >= prevTotal ? 'up' : 'down'} ${Math.abs(Math.round(((curTotal - prevTotal) / prevTotal) * 100))}% on last month`
       : '';
-    return { curTotal, dueTotal, curCount: curBills.length, change };
+    return { curTotal, curCount: curBills.length, change };
   }, [sales]);
 
   const filteredSales = useMemo(() => {
@@ -137,13 +161,6 @@ export function HomeView(props: HomeViewProps) {
       .filter((s) => `${s.cust}${s.pre}${s.no}`.toLowerCase().includes(q));
   }, [sales, txQuery]);
 
-  const balanceOf = (name: string) => {
-    const l = sales
-      .filter((s) => s.cust.toLowerCase() === name.toLowerCase())
-      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
-    return R(l.reduce((a, s) => a + s.due, N(l[0]?.prev)));
-  };
-
   const filteredParties = useMemo(() => {
     const q = partyQuery.toLowerCase();
     return customers.filter((c) => c.name.toLowerCase().includes(q));
@@ -152,14 +169,14 @@ export function HomeView(props: HomeViewProps) {
   const soon = (label: string) => () => onToast(`${label} is coming later.`);
 
   return (
-    <section className="pb-40 anim-rise">
+    <section className="pb-32 anim-rise">
       {/* Header */}
-      <div className="flex items-center gap-3 pb-3 mb-4 border-b border-[var(--line)]">
+      <div className="flex items-center gap-2.5 pb-2.5 mb-2.5 border-b border-[var(--line)]">
         <button
           type="button"
           onClick={onOpenProfile}
           aria-label="Open business profile"
-          className="w-[52px] h-[52px] rounded-full flex-none font-bold text-lg bg-[var(--ink)] text-[var(--bg)] bg-cover bg-center border border-[var(--line)] cursor-pointer active:scale-95 transition overflow-hidden"
+          className="w-[46px] h-[46px] rounded-full flex-none font-bold text-base bg-[var(--ink)] text-[var(--bg)] bg-cover bg-center border border-[var(--line)] cursor-pointer active:scale-95 transition overflow-hidden"
           style={profile.logo ? { backgroundImage: `url("${profile.logo}")` } : undefined}
         >
           {profile.logo ? '' : (profile.name || 'B').charAt(0).toUpperCase()}
@@ -170,13 +187,13 @@ export function HomeView(props: HomeViewProps) {
           aria-label="Switch or manage firms"
           className="min-w-0 flex-1 text-left cursor-pointer active:opacity-75 transition"
         >
-          <div className="text-xs font-medium text-[var(--mut)]">{greeting}</div>
+          <div className="text-[11px] font-medium text-[var(--mut)] leading-tight">{greeting}</div>
           <div className="flex items-center gap-1 min-w-0">
-            <span className="text-xl font-bold tracking-tight truncate">{profile.name}</span>
+            <span className="text-lg font-bold tracking-tight truncate">{profile.name}</span>
             <ChevronDown className="w-4 h-4 text-[var(--mut)] shrink-0" />
           </div>
           {firmsCount > 1 && (
-            <div className="text-[11px] font-medium text-[var(--mut)]">
+            <div className="text-[10px] font-medium text-[var(--mut)] leading-tight">
               {firmsCount} firms • Tap to switch
             </div>
           )}
@@ -189,7 +206,7 @@ export function HomeView(props: HomeViewProps) {
               disabled={syncing}
               onClick={onSync}
               aria-label="Sync now"
-              className="w-10 h-10 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--card)] cursor-pointer active:scale-95 transition disabled:opacity-60"
+              className="w-9 h-9 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--card)] cursor-pointer active:scale-95 transition disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
             </button>
@@ -197,45 +214,109 @@ export function HomeView(props: HomeViewProps) {
         </div>
       </div>
 
-      {/* Stats Grid (Transactions tab only) */}
+      {/* Financial Overview (Transactions tab only) */}
       {homeTab === 'tx' && (
-        <div className="grid grid-cols-2 gap-2.5 mb-3.5">
-          <button
-            type="button"
-            onClick={onOpenSaleReport}
-            className="stat-hero col-span-2 text-left rounded-[22px] p-5 cursor-pointer active:scale-[0.99] transition"
-          >
-            <span className="block text-xs font-medium text-[var(--mut)]">
-              Sales this month{stats.change}
-            </span>
-            <span className="block text-4xl font-semibold tracking-tight mt-0.5 break-words">
-              {rs(stats.curTotal)}
-            </span>
-          </button>
-          <div className="glass-card rounded-[22px] p-3.5">
-            <span className="block text-xs font-medium text-[var(--mut)]">Balance due</span>
-            <span className="block text-2xl font-bold mt-0.5 break-words">
-              {rs(stats.dueTotal)}
-            </span>
+        <div className="space-y-1.5 mb-2.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenSaleReport}
+              className="stat-hero col-span-2 text-left rounded-[18px] px-3.5 py-2.5 cursor-pointer active:scale-[0.99] transition"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--mut)] truncate">
+                  Sales this month{stats.change}
+                </span>
+                <span className="text-[10px] font-semibold text-[var(--mut)] shrink-0">
+                  {stats.curCount} bills
+                </span>
+              </div>
+              <span className="block text-2xl font-bold tracking-tight mt-0.5 break-words">
+                {rs(stats.curTotal)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPaymentHistory}
+              className="glass-card text-left rounded-[16px] px-3 py-2 cursor-pointer active:scale-[0.99] transition"
+            >
+              <span className="block text-[10px] font-medium text-[var(--mut)] leading-tight">
+                Total Customer Payments
+              </span>
+              <span className="block text-base font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 break-words">
+                {rs(financials.totalCustomerPayments)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSetHomeTab('parties')}
+              className="glass-card text-left rounded-[16px] px-3 py-2 cursor-pointer active:scale-[0.99] transition"
+            >
+              <span className="block text-[10px] font-medium text-[var(--mut)] leading-tight">
+                Total Outstanding Balance
+              </span>
+              <span className="block text-base font-bold text-rose-700 dark:text-rose-300 mt-0.5 break-words">
+                {rs(financials.totalOutstandingBalance)}
+              </span>
+            </button>
+
+            <div className="glass-card col-span-2 rounded-[16px] px-3 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-medium text-[var(--mut)] leading-tight">
+                  Total Credit Sales
+                </span>
+                <span className="block text-base font-bold text-amber-700 dark:text-amber-300 mt-0.5 break-words">
+                  {rs(financials.totalCreditSales)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenPaymentHistory}
+                className="text-right text-[10px] leading-snug shrink-0 cursor-pointer"
+              >
+                <div className="text-[var(--mut)]">
+                  Today:{' '}
+                  <span className="font-bold text-emerald-700 dark:text-emerald-300 underline">
+                    {rs(financials.todayCollections)}
+                  </span>
+                </div>
+                <div className="text-[var(--mut)]">
+                  This month:{' '}
+                  <span className="font-bold text-[var(--ink)] underline">
+                    {rs(financials.monthCollections)}
+                  </span>
+                </div>
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onOpenSaleReport}
-            className="glass-card text-left rounded-[22px] p-3.5 cursor-pointer active:scale-[0.99] transition"
-          >
-            <span className="block text-xs font-medium text-[var(--mut)]">Bills this month</span>
-            <span className="block text-2xl font-bold mt-0.5">{stats.curCount}</span>
-          </button>
+
+          {financials.totalPendingCheques > 0 && (
+            <button
+              type="button"
+              onClick={onOpenPaymentHistory}
+              className="w-full glass-card rounded-[14px] px-3 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer border-indigo-500/30"
+            >
+              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                {financials.pendingChequeCount} pending cheque
+                {financials.pendingChequeCount === 1 ? '' : 's'} awaiting clearance
+              </span>
+              <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                {rs(financials.totalPendingCheques)}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* Tabs (Home only) */}
+      {/* Single-line navigation bar (Home only) */}
       {homeTab !== 'menu' && (
-        <div className="flex gap-2 mb-3">
+        <div className="flex items-center gap-1 mb-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => onSetHomeTab('tx')}
-            className={`flex-1 py-2.5 px-4 rounded-full text-sm font-semibold border cursor-pointer transition ${
+            className={`flex-auto whitespace-nowrap py-2 px-2 rounded-full text-[11px] font-semibold tracking-tight border cursor-pointer transition ${
               homeTab === 'tx'
                 ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
                 : 'glass-card text-[var(--mut)]'
@@ -246,7 +327,7 @@ export function HomeView(props: HomeViewProps) {
           <button
             type="button"
             onClick={() => onSetHomeTab('parties')}
-            className={`flex-1 py-2.5 px-4 rounded-full text-sm font-semibold border cursor-pointer transition ${
+            className={`flex-auto whitespace-nowrap py-2 px-2 rounded-full text-[11px] font-semibold tracking-tight border cursor-pointer transition ${
               homeTab === 'parties'
                 ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
                 : 'glass-card text-[var(--mut)]'
@@ -254,82 +335,239 @@ export function HomeView(props: HomeViewProps) {
           >
             Parties
           </button>
+          <button
+            type="button"
+            onClick={onOpenSaleReport}
+            className="glass-card flex-auto whitespace-nowrap py-2 px-2 rounded-full text-[11px] font-semibold tracking-tight text-[var(--ink)] cursor-pointer active:scale-[0.99] transition"
+          >
+            Sale report
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPaymentHistory}
+            className="glass-card flex-auto whitespace-nowrap py-2 px-2 rounded-full text-[11px] font-semibold tracking-tight text-[var(--ink)] cursor-pointer active:scale-[0.99] transition"
+          >
+            Payment history
+          </button>
         </div>
       )}
 
       {/* Transactions Tab */}
       {homeTab === 'tx' && (
-        <div className="anim-rise">
-          <button
-            type="button"
-            onClick={onOpenSaleReport}
-            className="glass-card w-full py-3 rounded-full text-sm font-semibold text-[var(--ink)] mb-3 cursor-pointer active:scale-[0.99] transition"
-          >
-            Sale report
-          </button>
+        <div className="anim-rise space-y-2">
+          {/* Customers with Outstanding Balances */}
+          {financials.customersWithBalance.length > 0 && (
+            <details className="glass-card rounded-[18px] px-3.5 py-2.5">
+              <summary className="text-xs font-bold flex items-center justify-between cursor-pointer list-none">
+                <span>
+                  Customers with outstanding balances ({financials.customersWithBalance.length})
+                </span>
+                <span className="text-rose-700 dark:text-rose-300">
+                  {rs(financials.totalOutstandingBalance)}
+                </span>
+              </summary>
+              <div className="mt-2 space-y-1.5">
+                {financials.customersWithBalance.slice(0, 6).map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => onOpenStatement(c.name)}
+                    className="w-full text-left rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">{c.name}</div>
+                      <div className="text-[10px] text-[var(--mut)]">
+                        {c.unpaidCount > 0 ? `${c.unpaidCount} unpaid` : ''}
+                        {c.unpaidCount > 0 && c.partialCount > 0 ? ' · ' : ''}
+                        {c.partialCount > 0 ? `${c.partialCount} partial` : ''}
+                      </div>
+                    </div>
+                    <span className="text-xs font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                      {M(c.outstanding)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+
+          {/* Recent Customer Payments */}
+          {financials.recentPayments.length > 0 && (
+            <details className="glass-card rounded-[18px] px-3.5 py-2.5">
+              <summary className="text-xs font-bold flex items-center justify-between cursor-pointer list-none">
+                <span>Recent customer payments</span>
+                <span className="text-[var(--acc)]">View</span>
+              </summary>
+              <div className="mt-2 space-y-1.5">
+                {financials.recentPayments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-xl bg-[var(--bg)] border border-[var(--line)] px-3 py-1.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">{p.customerName}</div>
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        <span className="text-[10px] text-[var(--mut)]">
+                          {nice(p.date)} · {p.billNo}
+                        </span>
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${paymentMethodBadgeClass(
+                            p.method,
+                          )}`}
+                        >
+                          {p.method}
+                        </span>
+                        {p.method === 'Cheque' && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${chequeStatusBadgeClass(
+                              p.chequeStatus,
+                            )}`}
+                          >
+                            {chequeStatusLabel(p.chequeStatus)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="text-xs font-bold shrink-0">{M(p.amount)}</span>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={onOpenPaymentHistory}
+                  className="w-full py-1 text-xs font-bold text-[var(--acc)] cursor-pointer"
+                >
+                  View all payments
+                </button>
+              </div>
+            </details>
+          )}
+
           <input
             type="search"
             value={txQuery}
             onChange={(e) => setTxQuery(e.target.value)}
             placeholder="Search transactions"
             aria-label="Search transactions"
-            className="field-input mb-3"
+            className="field-input"
           />
-          <div className="flex flex-col gap-2.5">
-            {filteredSales.map((s) => (
-              <div
-                key={s.id}
-                onClick={() => onEditSale(s)}
-                className="glass-card rounded-[22px] p-4 cursor-pointer active:scale-[0.99] transition"
-              >
-                <div className="flex justify-between items-start gap-3">
-                  <div className="min-w-0">
-                    <div className="font-bold text-base truncate">{s.cust}</div>
-                    <div className="text-xs text-[var(--mut)]">
-                      {s.pre}
-                      {s.no}, {s.date}
+          <div className="flex flex-col gap-2">
+            {filteredSales.map((s) => {
+              const summary = computeBillPaymentSummary(s, customerPayments);
+              return (
+                <div
+                  key={s.id}
+                  onClick={() => onEditSale(s)}
+                  className="glass-card rounded-[20px] p-3.5 cursor-pointer active:scale-[0.99] transition"
+                >
+                  <div className="flex justify-between items-start gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-base leading-tight truncate">{s.cust}</span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${paymentStatusBadgeClass(
+                            summary.status,
+                          )}`}
+                        >
+                          {paymentStatusLabel(summary.status)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[var(--mut)] mt-0.5">
+                        {s.pre}
+                        {s.no}, {s.date}
+                      </div>
+                      <div className="text-sm font-bold text-[var(--ink)] mt-0.5">
+                        Total {M(summary.total)}
+                      </div>
                     </div>
-                    <div className="text-xs text-[var(--mut)]">Balance {M(s.due)}</div>
+                    <div className="text-right shrink-0 space-y-0.5">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSalePayments(s);
+                          }}
+                          className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 underline cursor-pointer"
+                        >
+                          Paid {M(summary.confirmedPaid)}
+                        </button>
+                      </div>
+                      <div
+                        className={`text-xs font-semibold ${
+                          summary.balance > 0
+                            ? 'text-rose-700 dark:text-rose-300'
+                            : 'text-[var(--mut)]'
+                        }`}
+                      >
+                        Balance {M(summary.balance)}
+                      </div>
+                      {summary.pendingCheque > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSalePayments(s);
+                            }}
+                            className="text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold underline cursor-pointer"
+                          >
+                            Chq pending {M(summary.pendingCheque)}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="font-bold text-lg shrink-0">{M(s.total)}</div>
+                  <div className="flex justify-end items-center gap-1.5 mt-2">
+                    {summary.balance > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRecordPayment(s);
+                        }}
+                        className="px-3 py-1.5 rounded-full text-xs font-bold bg-[var(--acc)] text-[var(--on)] flex items-center gap-1 cursor-pointer mr-auto"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Pay
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Download"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDownloadSale(s);
+                      }}
+                      className="p-1.5 px-2.5 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Share"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onShareSale(s);
+                      }}
+                      className="p-1.5 px-2.5 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="More"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMoreSale(s);
+                      }}
+                      className="p-1.5 px-2.5 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-end gap-2 mt-2.5">
-                  <button
-                    type="button"
-                    aria-label="Download"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDownloadSale(s);
-                    }}
-                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Share"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onShareSale(s);
-                    }}
-                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="More"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onMoreSale(s);
-                    }}
-                    className="p-2 px-3 rounded-full border border-[var(--line)] bg-[var(--card)] cursor-pointer"
-                  >
-                    <MoreVertical className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
             {filteredSales.length === 0 && (
               <p className="text-sm text-[var(--mut)] text-center py-6">
                 {txQuery ? 'No matching sales.' : 'No sales yet. Tap New sale.'}
@@ -412,10 +650,9 @@ export function HomeView(props: HomeViewProps) {
 
           <div className="flex flex-col gap-2.5">
             {filteredParties.map((c) => {
-              const l = sales
-                .filter((s) => s.cust.toLowerCase() === c.name.toLowerCase())
-                .sort((a, b) => a.date.localeCompare(b.date));
-              const bal = balanceOf(c.name);
+              const credit = computeCustomerCreditSummary(c, sales, customerPayments);
+              const bal = credit.outstanding;
+              const lastBillDate = credit.bills[0]?.bill.date;
               const isSelected = selectedPartyIds.includes(c.id);
               const armed = confirmDeletePartyId === c.id;
               return (
@@ -446,12 +683,21 @@ export function HomeView(props: HomeViewProps) {
                     <div className="min-w-0">
                       <div className="font-bold text-base truncate">{c.name}</div>
                       <div className="text-xs text-[var(--mut)]">
-                        {l.length ? nice(l[l.length - 1].date) : c.phone || 'No sales yet'}
+                        {lastBillDate ? nice(lastBillDate) : c.phone || 'No sales yet'}
                       </div>
+                      {credit.bills.length > 0 && (
+                        <div className="text-[10px] font-semibold text-[var(--mut)] mt-0.5">
+                          {credit.unpaidCount > 0 ? `${credit.unpaidCount} unpaid · ` : ''}
+                          {credit.partialCount > 0 ? `${credit.partialCount} partial · ` : ''}
+                          {credit.paidCount} paid
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="text-right flex flex-col items-end gap-1.5 shrink-0">
-                    <div className="font-bold text-base">{M(bal)}</div>
+                    <div className={`font-bold text-base ${bal > 0 ? 'text-rose-700 dark:text-rose-300' : ''}`}>
+                      {M(bal)}
+                    </div>
                     {bal > 0 && <div className="text-[11px] text-[var(--mut)]">You&apos;ll get</div>}
                     {!partySelectMode && (
                       <div className="flex items-center gap-1.5">
@@ -514,7 +760,7 @@ export function HomeView(props: HomeViewProps) {
             onToggle={() => setOpenMenu(openMenu === 'Sale' ? null : 'Sale')}
           >
             <MenuItem label="Sale invoice" onClick={onOpenSaleReport} />
-            <MenuItem label="Payment-In" onClick={soon('Payment-In')} />
+            <MenuItem label="Payment history (Payment-In)" onClick={onOpenPaymentHistory} />
             <MenuItem label="Sale return (credit note)" onClick={soon('Sale return')} />
             <MenuItem label="Estimate / Quotation" onClick={soon('Estimate / Quotation')} />
             <MenuItem label="Sale order" onClick={soon('Sale order')} />
@@ -548,6 +794,7 @@ export function HomeView(props: HomeViewProps) {
               }
             >
               <MenuItem nested label="Sale report" onClick={onOpenSaleReport} />
+              <MenuItem nested label="Payment history" onClick={onOpenPaymentHistory} />
               <MenuItem nested label="Purchase report" onClick={() => onOpenGenReport('pr')} />
               <MenuItem nested label="Profit and loss" onClick={() => onOpenGenReport('pl')} />
             </MenuSubGroup>

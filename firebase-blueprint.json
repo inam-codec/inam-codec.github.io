@@ -235,6 +235,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "name", "phone", "gstin", "logo", "createdAt", "updatedAt"]
+    },
+    "CustomerPayment": {
+      "title": "Customer Payment Transaction",
+      "description": "Independent payment record linked to a customer and sale invoice for partial payment, cheque tracking, and credit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billNo": { "type": "string", "maxLength": 70 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["Cash", "UPI", "Cheque", "Bank Transfer", "Other"] },
+        "date": { "type": "string", "minLength": 8, "maxLength": 12, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "recordedDate": { "type": "string", "minLength": 8, "maxLength": 12, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "referenceId": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "chequeNumber": { "type": "string", "maxLength": 60 },
+        "chequeBank": { "type": "string", "maxLength": 120 },
+        "chequeDate": { "type": "string", "maxLength": 12, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "chequeStatus": { "type": "string", "enum": ["", "pending", "cleared", "bounced"] },
+        "clearedDate": { "type": "string", "maxLength": 12, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "billId", "billNo", "customerId", "customerName", "amount", "method", "date", "recordedDate", "referenceId", "remarks", "chequeNumber", "chequeBank", "chequeDate", "chequeStatus", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -286,6 +313,10 @@
       "schema": { "$ref": "PurchaseBill" },
       "description": "Default firm purchase bills."
     },
+    "/users/{userId}/customerPayments/{paymentId}": {
+      "schema": { "$ref": "CustomerPayment" },
+      "description": "Default firm independent customer payment transactions linked to sale invoices."
+    },
     "/users/{userId}/firms/{firmId}/profile/business": {
       "schema": { "$ref": "BusinessProfile" },
       "description": "Firm-specific business profile, logo, and signature."
@@ -325,6 +356,10 @@
     "/users/{userId}/firms/{firmId}/purchases/{purchaseId}": {
       "schema": { "$ref": "PurchaseBill" },
       "description": "Firm-specific purchase bills."
+    },
+    "/users/{userId}/firms/{firmId}/customerPayments/{paymentId}": {
+      "schema": { "$ref": "CustomerPayment" },
+      "description": "Firm-specific independent customer payment transactions linked to sale invoices."
     }
   }
 }

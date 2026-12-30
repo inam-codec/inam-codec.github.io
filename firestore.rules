@@ -294,6 +294,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCustomerPayment(data, userId, paymentId) {
+      return data.keys().hasAll(['id', 'ownerId', 'billId', 'billNo', 'customerId', 'customerName', 'amount', 'method', 'date', 'recordedDate', 'referenceId', 'remarks', 'chequeNumber', 'chequeBank', 'chequeDate', 'chequeStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'billId', 'billNo', 'customerId', 'customerName', 'amount', 'method', 'date', 'recordedDate', 'referenceId', 'remarks', 'chequeNumber', 'chequeBank', 'chequeDate', 'chequeStatus', 'clearedDate', 'createdAt', 'updatedAt'])
+        && data.id == paymentId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.billId)
+        && isStr(data.billNo, 0, 70)
+        && isStr(data.customerId, 0, 128)
+        && isStr(data.customerName, 1, 150)
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.method in ['Cash', 'UPI', 'Cheque', 'Bank Transfer', 'Other']
+        && isValidDateStr(data.date)
+        && isValidDateStr(data.recordedDate)
+        && isStr(data.referenceId, 0, 120)
+        && isStr(data.remarks, 0, 500)
+        && isStr(data.chequeNumber, 0, 60)
+        && isStr(data.chequeBank, 0, 120)
+        && data.chequeDate is string && data.chequeDate.size() <= 12 && data.chequeDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')
+        && data.chequeStatus in ['', 'pending', 'cleared', 'bounced']
+        && ((data.method == 'Cheque' && data.chequeStatus in ['pending', 'cleared', 'bounced']) || (data.method != 'Cheque' && data.chequeStatus == ''))
+        && (!('clearedDate' in data) || (data.clearedDate is string && data.clearedDate.size() <= 12 && data.clearedDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- User Account Root ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -489,6 +516,27 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(purchaseId) && hasParentUser(userId);
       }
 
+      // --- Default Firm Customer Payments ---
+      match /customerPayments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(paymentId)
+          && isValidCustomerPayment(incoming(), userId, paymentId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(paymentId)
+          && isValidCustomerPayment(incoming(), userId, paymentId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().billId == existing().billId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['billNo', 'customerId', 'customerName', 'amount', 'method', 'date', 'recordedDate', 'referenceId', 'remarks', 'chequeNumber', 'chequeBank', 'chequeDate', 'chequeStatus', 'clearedDate', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(paymentId) && hasParentUser(userId);
+      }
+
       // --- Multiple Firms Registry & Isolated Subcollections ---
       match /firms/{firmId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId);
@@ -675,6 +723,26 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['pre', 'no', 'date', 'cust', 'cph', 'gstin', 'eway', 'ship', 'items', 'tot', 'total', 'rc', 'rv', 'prev', 'due', 'pay', 'state', 'note', 'pic', 'fileName', 'fileData', 'tt', 'terms', 'cash', 'updatedAt'])
             && hasParentFirm(userId, firmId);
           allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(purchaseId) && hasParentFirm(userId, firmId);
+        }
+
+        match /customerPayments/{paymentId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(paymentId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(paymentId)
+            && isValidCustomerPayment(incoming(), userId, paymentId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && hasParentFirm(userId, firmId);
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(paymentId)
+            && isValidCustomerPayment(incoming(), userId, paymentId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().billId == existing().billId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['billNo', 'customerId', 'customerName', 'amount', 'method', 'date', 'recordedDate', 'referenceId', 'remarks', 'chequeNumber', 'chequeBank', 'chequeDate', 'chequeStatus', 'clearedDate', 'updatedAt'])
+            && hasParentFirm(userId, firmId);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(firmId) && isValidId(paymentId) && hasParentFirm(userId, firmId);
         }
       }
     }

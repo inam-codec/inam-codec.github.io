@@ -140,6 +140,53 @@ export interface BillRecord {
   createdAt?: Timestamp;
 }
 
+export type PaymentMethod = 'Cash' | 'UPI' | 'Cheque' | 'Bank Transfer' | 'Other';
+
+export type ChequeStatus = '' | 'pending' | 'cleared' | 'bounced';
+
+export type BillPaymentStatus = 'paid' | 'partial' | 'unpaid';
+
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  'Cash',
+  'UPI',
+  'Cheque',
+  'Bank Transfer',
+  'Other',
+];
+
+export interface CustomerPayment {
+  id: string;
+  billId: string;
+  billNo: string;
+  customerId: string;
+  customerName: string;
+  amount: number;
+  method: PaymentMethod;
+  date: string;
+  recordedDate: string;
+  referenceId: string;
+  remarks: string;
+  chequeNumber: string;
+  chequeBank: string;
+  chequeDate: string;
+  chequeStatus: ChequeStatus;
+  clearedDate?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface InitialPaymentDraft {
+  amount: number;
+  method: PaymentMethod;
+  date: string;
+  referenceId: string;
+  remarks: string;
+  chequeNumber: string;
+  chequeBank: string;
+  chequeDate: string;
+  chequeStatus: ChequeStatus;
+}
+
 export type ScreenId =
   | 'home'
   | 'profileView'
@@ -150,6 +197,7 @@ export type ScreenId =
   | 'inv'
   | 'partyForm'
   | 'statement'
+  | 'paymentHistory'
   | 'saleReport'
   | 'settings'
   | 'backup'
@@ -165,6 +213,7 @@ export interface BillingSnapshot {
   settings: AppSettings;
   bank: BankDetails;
   payments: string[];
+  customerPayments: CustomerPayment[];
   pnl: Record<string, PnlAmounts>;
   customers: Customer[];
   suppliers: Supplier[];
@@ -179,6 +228,7 @@ export interface BackupPayload {
   customers: Customer[];
   items: ProductItem[];
   payments: string[];
+  customerPayments?: CustomerPayment[];
   bank: BankDetails;
   settings: AppSettings;
   sales: BillRecord[];

@@ -25,12 +25,16 @@ import {
   type BillingSnapshot,
   type BillRecord,
   type BusinessProfile,
+  type ChequeStatus,
   type Customer,
+  type CustomerPayment,
   type FirmSummary,
+  type PaymentMethod,
   type PnlAmounts,
   type ProductItem,
   type Supplier,
 } from '../types/billing';
+import { normalizePaymentMethod, sortPaymentsNewestFirst } from './creditHelpers';
 import {
   db,
   FirestoreOfflineError,
@@ -38,9 +42,10 @@ import {
   isFirestoreOfflineError,
   OperationType,
 } from './firebase';
-import { N, safeId, sanitizeId, truncStr } from './format';
+import { N, R, safeId, sanitizeId, todayIso, truncStr } from './format';
 
 const LIST_LIMIT = 500;
+const PAYMENT_LIST_LIMIT = 1000;
 const FIRM_LIST_LIMIT = 100;
 
 function firmBaseSegments(uid: string, firmId: string): [string, ...string[]] {
@@ -157,7 +162,7 @@ export async function deleteFirm(uid: string, firmId: string): Promise<void> {
   const id = sanitizeId(firmId, '');
   if (!id || id === DEFAULT_FIRM_ID) return;
 
-  const listCols = ['pnlPeriods', 'customers', 'suppliers', 'items', 'sales', 'purchases'];
+  const listCols = ['pnlPeriods', 'customers', 'suppliers', 'items', 'sales', 'purchases', 'customerPayments'];
   for (const col of listCols) {
     const path = firmPath(uid, id, col);
     try {
@@ -348,10 +353,10 @@ export async function loadAllBillingData(
     }
   };
 
-  const readList = async (col: string) => {
+  const readList = async (col: string, maxRows = LIST_LIMIT) => {
     const path = firmPath(uid, firmId, col);
     try {
-      const q = query(firmColRef(uid, firmId, col), where('ownerId', '==', uid), limit(LIST_LIMIT));
+      const q = query(firmColRef(uid, firmId, col), where('ownerId', '==', uid), limit(maxRows));
       return await getDocs(q);
     } catch (err) {
       if (isFirestoreOfflineError(err)) {
@@ -373,6 +378,7 @@ export async function loadAllBillingData(
     itemSnap,
     saleSnap,
     purSnap,
+    custPaySnap,
   ] = await Promise.all([
     readDoc('profile', 'business'),
     readDoc('settings', 'preferences'),
@@ -384,6 +390,7 @@ export async function loadAllBillingData(
     readList('items'),
     readList('sales'),
     readList('purchases'),
+    readList('customerPayments', PAYMENT_LIST_LIMIT),
   ]);
 
   if (
@@ -397,7 +404,8 @@ export async function loadAllBillingData(
     !supSnap ||
     !itemSnap ||
     !saleSnap ||
-    !purSnap
+    !purSnap ||
+    !custPaySnap
   ) {
     throw new FirestoreOfflineError();
   }
@@ -507,8 +515,23 @@ export async function loadAllBillingData(
 
   const sales = saleSnap.docs.map((ds) => fromDocBill({ ...ds.data(), id: ds.id }));
   const purchases = purSnap.docs.map((ds) => fromDocBill({ ...ds.data(), id: ds.id }));
+  const customerPayments = sortPaymentsNewestFirst(
+    custPaySnap.docs.map((ds) => fromDocCustomerPayment({ ...ds.data(), id: ds.id })),
+  );
 
-  return { profile, settings, bank, payments, pnl, customers, suppliers, items, sales, purchases };
+  return {
+    profile,
+    settings,
+    bank,
+    payments,
+    customerPayments,
+    pnl,
+    customers,
+    suppliers,
+    items,
+    sales,
+    purchases,
+  };
 }
 
 export async function saveProfile(
@@ -853,6 +876,148 @@ export async function deletePurchase(
   }
 }
 
+function toDocCustomerPayment(uid: string, p: CustomerPayment) {
+  const id = sanitizeId(p.id, 'pay');
+  const billId = sanitizeId(p.billId, 's');
+  const method: PaymentMethod = normalizePaymentMethod(p.method);
+  const rawChequeStatus = String(p.chequeStatus ?? '');
+  const chequeStatus: ChequeStatus =
+    method === 'Cheque'
+      ? rawChequeStatus === 'cleared' || rawChequeStatus === 'bounced'
+        ? rawChequeStatus
+        : 'pending'
+      : '';
+  const today = todayIso();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : today;
+  const recordedDate = /^\d{4}-\d{2}-\d{2}$/.test(p.recordedDate) ? p.recordedDate : today;
+  const chequeDate =
+    method === 'Cheque' && /^\d{4}-\d{2}-\d{2}$/.test(p.chequeDate) ? p.chequeDate : '';
+  const clearedDate =
+    method === 'Cheque' && chequeStatus === 'cleared'
+      ? /^\d{4}-\d{2}-\d{2}$/.test(p.clearedDate || '')
+        ? String(p.clearedDate)
+        : today
+      : method !== 'Cheque' && /^\d{4}-\d{2}-\d{2}$/.test(p.clearedDate || '')
+        ? String(p.clearedDate)
+        : '';
+  const amount = Math.min(1000000000, Math.max(0.01, R(N(p.amount))));
+
+  return {
+    id,
+    ownerId: uid,
+    billId,
+    billNo: truncStr(p.billNo, 70),
+    customerId: truncStr(p.customerId, 128),
+    customerName: truncStr(p.customerName, 150) || 'Customer',
+    amount,
+    method,
+    date,
+    recordedDate,
+    referenceId: truncStr(p.referenceId, 120),
+    remarks: truncStr(p.remarks, 500),
+    chequeNumber: method === 'Cheque' ? truncStr(p.chequeNumber, 60) : '',
+    chequeBank: method === 'Cheque' ? truncStr(p.chequeBank, 120) : '',
+    chequeDate,
+    chequeStatus,
+    clearedDate,
+  };
+}
+
+function fromDocCustomerPayment(d: Record<string, unknown>): CustomerPayment {
+  const method: PaymentMethod = normalizePaymentMethod(String(d.method ?? 'Cash'));
+  const rawStatus = String(d.chequeStatus ?? '');
+  const chequeStatus: ChequeStatus =
+    method === 'Cheque'
+      ? rawStatus === 'cleared' || rawStatus === 'bounced'
+        ? rawStatus
+        : 'pending'
+      : '';
+  return {
+    id: String(d.id ?? ''),
+    billId: String(d.billId ?? ''),
+    billNo: String(d.billNo ?? ''),
+    customerId: String(d.customerId ?? ''),
+    customerName: String(d.customerName ?? ''),
+    amount: R(N(d.amount)),
+    method,
+    date: String(d.date ?? todayIso()),
+    recordedDate: String(d.recordedDate ?? d.date ?? todayIso()),
+    referenceId: String(d.referenceId ?? ''),
+    remarks: String(d.remarks ?? ''),
+    chequeNumber: String(d.chequeNumber ?? ''),
+    chequeBank: String(d.chequeBank ?? ''),
+    chequeDate: String(d.chequeDate ?? ''),
+    chequeStatus,
+    clearedDate: String(d.clearedDate ?? ''),
+    createdAt: d.createdAt instanceof Timestamp ? d.createdAt : undefined,
+    updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt : undefined,
+  };
+}
+
+export async function saveCustomerPayment(
+  uid: string,
+  payment: CustomerPayment,
+  isExisting: boolean,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<CustomerPayment> {
+  const payload = toDocCustomerPayment(uid, payment);
+  const path = firmPath(uid, firmId, 'customerPayments', payload.id);
+  const ref = firmDocRef(uid, firmId, 'customerPayments', payload.id);
+  try {
+    if (isExisting && payment.createdAt) {
+      const { id: _id, ownerId: _owner, billId: _billId, ...updatable } = payload;
+      await updateDoc(ref, {
+        ...updatable,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...payload,
+        createdAt: payment.createdAt,
+        updatedAt: Timestamp.now(),
+      };
+    }
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const { id: _id, ownerId: _owner, billId: _billId, ...updatable } = payload;
+      await updateDoc(ref, {
+        ...updatable,
+        updatedAt: serverTimestamp(),
+      });
+      const createdAt = existingSnap.data().createdAt as Timestamp | undefined;
+      return {
+        ...payload,
+        createdAt,
+        updatedAt: Timestamp.now(),
+      };
+    }
+    await setDoc(ref, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...payload,
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomerPayment(
+  uid: string,
+  id: string,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<void> {
+  const path = firmPath(uid, firmId, 'customerPayments', id);
+  try {
+    await deleteDoc(firmDocRef(uid, firmId, 'customerPayments', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function restoreBackupToCloud(
   uid: string,
   backup: BackupPayload,
@@ -969,5 +1134,12 @@ export async function restoreBackupToCloud(
   for (const p of backup.purchases || []) {
     onProgress(`Restoring purchase ${++count} of ${backup.purchases.length}…`);
     await savePurchase(uid, p, false, firmId);
+  }
+  if (Array.isArray(backup.customerPayments) && backup.customerPayments.length > 0) {
+    count = 0;
+    for (const cp of backup.customerPayments) {
+      onProgress(`Restoring payment ${++count} of ${backup.customerPayments.length}…`);
+      await saveCustomerPayment(uid, cp, false, firmId);
+    }
   }
 }
