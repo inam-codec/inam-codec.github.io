@@ -1,4 +1,4 @@
-import { Download, Share2, X } from 'lucide-react';
+import { Download, RotateCcw, Share2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   INVOICE_THEME_COLORS,
@@ -32,6 +32,7 @@ export function PaymentReceiptModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [color, setColor] = useState(INVOICE_THEME_COLORS[0]);
   const [rendering, setRendering] = useState(true);
+  const [isPrinting, setIsPrinting] = useState(true);
 
   const billPayments = allPayments.filter((p) => p.billId === bill.id);
   const receiptNo = buildReceiptNumber(payment);
@@ -59,6 +60,13 @@ export function PaymentReceiptModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payment, bill, profile, customers, allPayments, color]);
 
+  const replayPrint = () => {
+    setIsPrinting(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => setIsPrinting(true));
+    });
+  };
+
   const toPngBlob = (): Blob | null => {
     const cv = canvasRef.current;
     if (!cv) return null;
@@ -66,11 +74,27 @@ export function PaymentReceiptModal({
     return new Blob([Uint8Array.from(bin, (c) => c.charCodeAt(0))], { type: 'image/png' });
   };
 
-  const handleDownloadPdf = () => {
+  const buildPdfBlob = (): Blob | null => {
     const cv = canvasRef.current;
-    if (!cv) return;
+    if (!cv) return null;
+    // Composite transparent notches & scalloped bottom onto soft paper backdrop so JPEG PDF has no black corners
+    const pad = 28;
+    const flat = document.createElement('canvas');
+    flat.width = cv.width + pad * 2;
+    flat.height = cv.height + pad * 2;
+    const fctx = flat.getContext('2d');
+    if (!fctx) return canvasToPdfBlob(cv);
+    fctx.fillStyle = '#f4f5f8';
+    fctx.fillRect(0, 0, flat.width, flat.height);
+    fctx.drawImage(cv, pad, pad);
+    return canvasToPdfBlob(flat);
+  };
+
+  const handleDownloadPdf = () => {
+    const blob = buildPdfBlob();
+    if (!blob) return;
     const filename = `${receiptNo}.pdf`;
-    downloadBlob(filename, canvasToPdfBlob(cv));
+    downloadBlob(filename, blob);
     onToast(`Downloaded ${filename}`);
   };
 
@@ -83,89 +107,121 @@ export function PaymentReceiptModal({
   };
 
   const handleSharePdf = async () => {
-    const cv = canvasRef.current;
-    if (!cv) return;
-    await shareOrDownload(canvasToPdfBlob(cv), `${receiptNo}.pdf`, onToast);
+    const blob = buildPdfBlob();
+    if (!blob) return;
+    await shareOrDownload(blob, `${receiptNo}.pdf`, onToast);
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-end sm:justify-center bg-black/60 backdrop-blur-[2px] px-4 pb-5 pt-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[480px] max-h-[94vh] flex flex-col rounded-t-[26px] sm:rounded-[26px] bg-[var(--card)] border border-[var(--line)] shadow-2xl overflow-hidden anim-sheet"
+        className="w-full max-w-[344px] flex flex-col items-center"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 p-4 pb-2 border-b border-[var(--line)] shrink-0">
-          <div className="min-w-0">
-            <h3 className="text-base font-bold truncate">Payment receipt</h3>
-            <p className="text-[11px] text-[var(--mut)] truncate">{receiptNo}</p>
+        {/* Minimal top bar: color dots + close */}
+        <div className="w-full flex items-center justify-between gap-2 mb-3 px-1">
+          <div className="flex items-center gap-1.5 bg-white/12 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-white/15">
+            {INVOICE_THEME_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Receipt color ${c}`}
+                onClick={() => setColor(c)}
+                className={`w-5 h-5 rounded-full cursor-pointer transition ${
+                  color === c ? 'ring-2 ring-white ring-offset-1 ring-offset-black/40 scale-110' : 'opacity-80'
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close receipt"
-            className="w-9 h-9 rounded-full grid place-items-center border border-[var(--line)] bg-[var(--bg)] cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        {/* Color swatches */}
-        <div className="flex gap-2 px-4 pt-3 shrink-0">
-          {INVOICE_THEME_COLORS.map((c) => (
+          <div className="flex items-center gap-1.5">
             <button
-              key={c}
               type="button"
-              aria-label={`Receipt color ${c}`}
-              onClick={() => setColor(c)}
-              className={`flex-1 h-7 rounded-full cursor-pointer transition ${
-                color === c ? 'ring-2 ring-offset-2 ring-[var(--ink)]' : ''
-              }`}
-              style={{ backgroundColor: c }}
-            />
-          ))}
+              onClick={replayPrint}
+              aria-label="Replay receipt print animation"
+              className="w-8 h-8 rounded-full grid place-items-center bg-white/12 text-white border border-white/15 backdrop-blur-md cursor-pointer active:scale-95 transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close receipt"
+              className="w-8 h-8 rounded-full grid place-items-center bg-white text-[#16161c] shadow-md cursor-pointer active:scale-95 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Scrollable receipt preview */}
-        <div className="p-4 overflow-y-auto flex-1">
+        {/* Receipt paper stage clipped at bottom so ticket feeds UP out of the machine slot */}
+        <div className="relative w-full overflow-hidden pt-2 px-3 -mb-3.5 z-10">
           {rendering && (
-            <div className="text-xs text-[var(--mut)] text-center py-3">Generating receipt…</div>
+            <div className="absolute inset-x-0 top-12 text-center text-xs font-semibold text-white/80 z-20">
+              Printing receipt…
+            </div>
           )}
-          <canvas
-            ref={canvasRef}
-            className="w-full rounded-xl border border-[var(--line)] bg-white shadow-sm"
-          />
+          <div
+            className={`drop-shadow-[0_14px_24px_rgba(0,0,0,0.32)] ${
+              isPrinting ? 'anim-receipt-print' : ''
+            }`}
+          >
+            <canvas
+              ref={canvasRef}
+              className="w-[292px] max-w-full mx-auto block"
+            />
+          </div>
         </div>
 
-        {/* Actions */}
-        <div className="p-3 border-t border-[var(--line)] bg-[var(--card)] flex gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleDownloadImage}
-            className="px-3.5 py-2.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--bg)] flex items-center gap-1 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Image
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            className="flex-1 py-2.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--bg)] flex items-center justify-center gap-1 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            PDF Receipt
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSharePdf()}
-            className="flex-1 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-[var(--bg)] flex items-center justify-center gap-1 cursor-pointer"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            Share
-          </button>
+        {/* Thermal Receipt Printer Machine Base */}
+        <div className="relative z-20 w-full rounded-[22px] bg-gradient-to-b from-[#2f313c] via-[#1f2029] to-[#14151c] border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.55)] pt-2.5 pb-3.5 px-3.5">
+          {/* Paper exit slot */}
+          <div className="w-full h-[10px] rounded-full bg-[#09090d] shadow-[inset_0_2px_4px_rgba(0,0,0,0.95)] border-b border-white/10 mb-3" />
+
+          {/* Machine status strip */}
+          <div className="flex items-center justify-between gap-2 px-1 mb-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 anim-printer-led shrink-0" />
+              <span className="text-[11px] font-semibold text-white/85 truncate">
+                {receiptNo}
+              </span>
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-white/45 shrink-0">
+              Receipt
+            </span>
+          </div>
+
+          {/* Action buttons right on the machine panel */}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadImage}
+              className="px-3 py-2 rounded-full text-xs font-semibold bg-white/12 text-white border border-white/15 flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PNG
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="flex-1 py-2 rounded-full text-xs font-semibold bg-white/12 text-white border border-white/15 flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSharePdf()}
+              className="flex-1 py-2 rounded-full text-xs font-bold bg-white text-[#16161c] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Share
+            </button>
+          </div>
         </div>
       </div>
     </div>
