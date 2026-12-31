@@ -249,8 +249,8 @@ jobs:
             `        applicationId "${APP_ID}"`,
             "        minSdk 21",
             `        targetSdk ${TARGET_SDK}`,
-            "        versionCode 2",
-            "        versionName \"1.1\"",
+            "        versionCode 3",
+            "        versionName \"1.2\"",
             "    }",
             "",
             "    compileOptions {",
@@ -268,8 +268,33 @@ jobs:
           write("twa-android/app/src/main/res/values/colors.xml", [
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
             "<resources>",
-            "    <color name=\"colorPrimary\">#f4f5f8</color>",
+            "    <color name=\"colorPrimary\">#ffffff</color>",
             "    <color name=\"colorPrimaryDark\">#101015</color>",
+            "    <color name=\"ic_launcher_bg\">#ffffff</color>",
+            "</resources>",
+            "",
+          ].join("\n"));
+
+          write("twa-android/app/src/main/res/values/styles.xml", [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+            "<resources>",
+            "    <style name=\"Theme.InvoxLauncher\" parent=\"@android:style/Theme.DeviceDefault.Light.NoActionBar\">",
+            "        <item name=\"android:windowBackground\">@color/colorPrimary</item>",
+            "        <item name=\"android:windowDisablePreview\">true</item>",
+            "    </style>",
+            "</resources>",
+            "",
+          ].join("\n"));
+
+          write("twa-android/app/src/main/res/values-v31/styles.xml", [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+            "<resources>",
+            "    <style name=\"Theme.InvoxLauncher\" parent=\"@android:style/Theme.DeviceDefault.Light.NoActionBar\">",
+            "        <item name=\"android:windowBackground\">@color/colorPrimary</item>",
+            "        <item name=\"android:windowSplashScreenBackground\">@color/colorPrimary</item>",
+            "        <item name=\"android:windowSplashScreenAnimatedIcon\">@android:color/transparent</item>",
+            "        <item name=\"android:windowSplashScreenAnimationDuration\">0</item>",
+            "    </style>",
             "</resources>",
             "",
           ].join("\n"));
@@ -295,7 +320,7 @@ jobs:
             "        android:roundIcon=\"@mipmap/ic_launcher\"",
             "        android:label=\"@string/app_name\"",
             "        android:supportsRtl=\"true\"",
-            "        android:theme=\"@android:style/Theme.DeviceDefault.NoActionBar\">",
+            "        android:theme=\"@style/Theme.InvoxLauncher\">",
             "",
             "        <meta-data",
             "            android:name=\"asset_statements\"",
@@ -304,7 +329,8 @@ jobs:
             "        <activity",
             "            android:name=\"com.google.androidbrowserhelper.trusted.LauncherActivity\"",
             "            android:exported=\"true\"",
-            "            android:label=\"@string/app_name\">",
+            "            android:label=\"@string/app_name\"",
+            "            android:theme=\"@style/Theme.InvoxLauncher\">",
             "",
             "            <meta-data",
             "                android:name=\"android.support.customtabs.trusted.DEFAULT_URL\"",
@@ -353,6 +379,20 @@ jobs:
           const iconDst = "twa-android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png";
           fs.mkdirSync(path.dirname(iconDst), { recursive: true });
           fs.copyFileSync(iconSrc, iconDst);
+
+          const fgSrc = fs.existsSync("public/invox-ic-fg.png") ? "public/invox-ic-fg.png" : iconSrc;
+          const fgDst = "twa-android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png";
+          fs.mkdirSync(path.dirname(fgDst), { recursive: true });
+          fs.copyFileSync(fgSrc, fgDst);
+
+          write("twa-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+            "<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">",
+            "    <background android:drawable=\"@color/ic_launcher_bg\" />",
+            "    <foreground android:drawable=\"@drawable/ic_launcher_foreground\" />",
+            "</adaptive-icon>",
+            "",
+          ].join("\n"));
           console.log("Generated TWA project for " + APP_URL);
           '
 

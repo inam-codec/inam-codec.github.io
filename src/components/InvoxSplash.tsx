@@ -31,11 +31,11 @@ export function InvoxSplash({ onDone }: InvoxSplashProps) {
   return (
     <div
       aria-hidden="true"
-      className={`invox-splash-root fixed inset-0 z-[120] flex items-center justify-center bg-white ${
+      className={`invox-splash-root fixed top-0 left-0 w-[100vw] h-[100dvh] z-[120] flex items-center justify-center bg-white ${
         exiting ? 'invox-splash-exit' : ''
       }`}
     >
-      <div className="flex items-center gap-3.5 px-6 select-none">
+      <div className="flex items-center gap-3.5 select-none">
         <img
           src={invoxLogoUrl}
           alt="Invox"
@@ -43,7 +43,7 @@ export function InvoxSplash({ onDone }: InvoxSplashProps) {
           fetchPriority="high"
           className="invox-splash-logo w-[76px] h-[76px] rounded-[20px] shrink-0 shadow-[0_12px_28px_rgba(91,33,182,0.18)]"
         />
-        <div className="flex flex-col items-start justify-center min-w-[126px]">
+        <div className="flex flex-col items-start justify-center w-[126px]">
           <div className="flex items-baseline leading-[0.94] overflow-hidden pr-1">
             {LETTERS.map((ch, idx) => (
               <span

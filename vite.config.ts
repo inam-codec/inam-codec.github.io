@@ -21,8 +21,8 @@ export default defineConfig(() => {
           short_name: 'Invox',
           description:
             'GST billing, invoicing, inventory, and accounting book synced securely with your Google account.',
-          theme_color: '#f4f5f8',
-          background_color: '#f4f5f8',
+          theme_color: '#ffffff',
+          background_color: '#ffffff',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: basePath,

@@ -729,11 +729,11 @@
 @keyframes invoxLogoJourney {
   0% {
     opacity: 1;
-    transform: translate3d(68px, 0, 0) scale(0.84);
+    transform: translate3d(70px, 0, 0) scale(0.84);
   }
   24% {
     opacity: 1;
-    transform: translate3d(68px, 0, 0) scale(1);
+    transform: translate3d(70px, 0, 0) scale(1);
   }
   58%,
   100% {
