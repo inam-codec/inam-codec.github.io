@@ -817,7 +817,7 @@ export function PartyLedgerView({
               {group.items.map((entry, idx) => {
                 const isPayment = entry.kind === 'payment';
                 const isBillOrOpening = entry.kind === 'bill' || entry.kind === 'opening';
-                const delayMs = Math.min(idx * 16, 110);
+                const delayMs = Math.min(idx * 10, 60);
 
                 return (
                   <div

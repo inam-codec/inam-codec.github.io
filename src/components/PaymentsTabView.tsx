@@ -1,5 +1,5 @@
 import { ArrowUpDown, ChevronRight, FileText, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import {
   type BillRecord,
   type BusinessProfile,
@@ -72,7 +72,7 @@ function relativeTimeLabel(lastDate: string, lastTs: number): string {
   return nice(lastDate);
 }
 
-export function PaymentsTabView({
+export const PaymentsTabView = memo(function PaymentsTabView({
   profile,
   sales,
   customers,
@@ -82,6 +82,7 @@ export function PaymentsTabView({
   onToast,
 }: PaymentsTabViewProps) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [dueFilter, setDueFilter] = useState<DueFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
 
@@ -150,7 +151,7 @@ export function PaymentsTabView({
   const settledCount = rows.length - dueCount;
 
   const filteredRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const list = rows.filter((r) => {
       if (dueFilter === 'due' && r.due <= 0) return false;
       if (dueFilter === 'settled' && r.due > 0) return false;
@@ -166,7 +167,7 @@ export function PaymentsTabView({
       return b.due - a.due || a.name.localeCompare(b.name);
     });
     return list;
-  }, [rows, query, dueFilter, sortMode]);
+  }, [rows, deferredQuery, dueFilter, sortMode]);
 
   const sortIdx = SORT_CYCLE.findIndex((s) => s.mode === sortMode);
   const currentSortLabel = SORT_CYCLE[sortIdx]?.label || 'Recent';
@@ -357,7 +358,7 @@ export function PaymentsTabView({
         <div className="space-y-2.5">
         {filteredRows.map((row, idx) => {
           const hasDue = row.due > 0;
-          const delayMs = Math.min(idx * 16, 110);
+          const delayMs = Math.min(idx * 10, 60);
           const metaText = [
             row.lastDate ? relativeTimeLabel(row.lastDate, row.lastTs) : row.phone || 'No bills',
             row.billCount > 0 ? `${row.billCount} ${row.billCount === 1 ? 'bill' : 'bills'}` : '',
@@ -464,4 +465,4 @@ export function PaymentsTabView({
       )}
     </div>
   );
-}
+});

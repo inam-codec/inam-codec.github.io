@@ -11,7 +11,7 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   GST_REPORT_NAMES,
   type BillRecord,
@@ -136,17 +136,55 @@ export function HomeView(props: HomeViewProps) {
     return { curTotal, curCount: curBills.length, change };
   }, [sales]);
 
+  const deferredTxQuery = useDeferredValue(txQuery);
+  const deferredPartyQuery = useDeferredValue(partyQuery);
+
+  const sortedSales = useMemo(
+    () => [...sales].sort((a, b) => b.date.localeCompare(a.date) || N(b.no) - N(a.no)),
+    [sales],
+  );
+
   const filteredSales = useMemo(() => {
-    const q = txQuery.toLowerCase();
-    return [...sales]
-      .sort((a, b) => b.date.localeCompare(a.date) || N(b.no) - N(a.no))
-      .filter((s) => `${s.cust}${s.pre}${s.no}`.toLowerCase().includes(q));
-  }, [sales, txQuery]);
+    const q = deferredTxQuery.trim().toLowerCase();
+    if (!q) return sortedSales;
+    return sortedSales.filter((s) => `${s.cust}${s.pre}${s.no}`.toLowerCase().includes(q));
+  }, [sortedSales, deferredTxQuery]);
+
+  // O(N) precomputed party due balances and latest bill date (avoids filtering/sorting inside .map)
+  const partyStatsMap = useMemo(() => {
+    const salesByCust = new Map<string, BillRecord[]>();
+    for (const s of sales) {
+      const k = s.cust.trim().toLowerCase();
+      if (!k) continue;
+      const arr = salesByCust.get(k);
+      if (arr) arr.push(s);
+      else salesByCust.set(k, [s]);
+    }
+    const standaloneByCust = new Map<string, number>();
+    for (const lp of ledgerPayments) {
+      if (!lp.standalone) continue;
+      const k = lp.customerName.trim().toLowerCase();
+      if (!k) continue;
+      standaloneByCust.set(k, R((standaloneByCust.get(k) || 0) + lp.amount));
+    }
+    const result = new Map<string, { bal: number; lastBillDate?: string }>();
+    for (const [k, list] of salesByCust.entries()) {
+      list.sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
+      const billDue = R(list.reduce((a, s) => a + s.due, N(list[0]?.prev)));
+      const paid = standaloneByCust.get(k) || 0;
+      result.set(k, {
+        bal: R(Math.max(0, billDue - paid)),
+        lastBillDate: list[list.length - 1]?.date,
+      });
+    }
+    return result;
+  }, [sales, ledgerPayments]);
 
   const filteredParties = useMemo(() => {
-    const q = partyQuery.toLowerCase();
+    const q = deferredPartyQuery.trim().toLowerCase();
+    if (!q) return customers;
     return customers.filter((c) => c.name.toLowerCase().includes(q));
-  }, [customers, partyQuery]);
+  }, [customers, deferredPartyQuery]);
 
   const soon = (label: string) => () => onToast(`${label} is coming later.`);
 
@@ -402,21 +440,9 @@ export function HomeView(props: HomeViewProps) {
 
           <div className="flex flex-col gap-2.5">
             {filteredParties.map((c) => {
-              const custSales = sales
-                .filter((s) => s.cust.toLowerCase() === c.name.toLowerCase())
-                .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
-              const billDue = R(custSales.reduce((a, s) => a + s.due, N(custSales[0]?.prev)));
-              const standalonePaid = R(
-                ledgerPayments
-                  .filter(
-                    (lp) =>
-                      lp.standalone &&
-                      lp.customerName.trim().toLowerCase() === c.name.trim().toLowerCase(),
-                  )
-                  .reduce((a, lp) => a + lp.amount, 0),
-              );
-              const bal = R(Math.max(0, billDue - standalonePaid));
-              const lastBillDate = custSales[custSales.length - 1]?.date;
+              const pStat = partyStatsMap.get(c.name.trim().toLowerCase());
+              const bal = pStat?.bal || 0;
+              const lastBillDate = pStat?.lastBillDate;
               const isSelected = selectedPartyIds.includes(c.id);
               const armed = confirmDeletePartyId === c.id;
               return (

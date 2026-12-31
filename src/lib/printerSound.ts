@@ -1,7 +1,7 @@
 let sharedCtx: AudioContext | null = null;
 
 /** Shared duration kept in exact sync with .anim-receipt-print in src/index.css */
-export const PRINT_DURATION_MS = 1800;
+export const PRINT_DURATION_MS = 1400;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -20,10 +20,9 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Pure crystal-clear digital electric receipt printer sound (ZERO noise, ZERO low frequencies):
- * 1) Crisp digital wake chirp (C6 -> E6)
- * 2) Clean high-register electronic print sweep (soft sparkling pure sine pulses, >1000Hz)
- * 3) Refined Apple-Pay-style confirmation chime as the receipt finishes gliding out (1.56s - 1.88s)
+ * Receipt printer audio synced to 1.4s glide:
+ * 1) Clean soft ascending "ti ti ti ti" sync tones matched to the receipt emergence curve (0.18s - 1.02s)
+ * 2) Satisfying payment-terminal "approved / accepted" chime right as the LED turns green (1.29s)
  */
 export function playThermalPrinterSound(): () => void {
   const ctx = getAudioContext();
@@ -31,42 +30,40 @@ export function playThermalPrinterSound(): () => void {
 
   const activeNodes: AudioScheduledSourceNode[] = [];
   const master = ctx.createGain();
-  master.gain.value = 0.98;
+  master.gain.value = 1.0;
 
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.setValueAtTime(-3, ctx.currentTime);
-  limiter.knee.setValueAtTime(6, ctx.currentTime);
-  limiter.ratio.setValueAtTime(12, ctx.currentTime);
-  limiter.attack.setValueAtTime(0.002, ctx.currentTime);
-  limiter.release.setValueAtTime(0.08, ctx.currentTime);
+  limiter.threshold.setValueAtTime(-4, ctx.currentTime);
+  limiter.knee.setValueAtTime(8, ctx.currentTime);
+  limiter.ratio.setValueAtTime(10, ctx.currentTime);
+  limiter.attack.setValueAtTime(0.003, ctx.currentTime);
+  limiter.release.setValueAtTime(0.09, ctx.currentTime);
 
   master.connect(limiter);
   limiter.connect(ctx.destination);
 
   const playTone = (
-    freqStart: number,
-    freqEnd: number,
+    freq: number,
     startTime: number,
     dur: number,
     peak: number,
     type: OscillatorType = 'sine',
+    attack = 0.008,
+    dest: AudioNode = master,
   ) => {
     const osc = ctx.createOscillator();
     osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, startTime);
-    if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(freqEnd, startTime + dur);
-    }
+    osc.frequency.setValueAtTime(freq, startTime);
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, startTime);
-    g.gain.linearRampToValueAtTime(peak, startTime + Math.min(0.008, dur * 0.25));
+    g.gain.linearRampToValueAtTime(peak, startTime + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
 
     osc.connect(g);
-    g.connect(master);
+    g.connect(dest);
     osc.start(startTime);
-    osc.stop(startTime + dur + 0.01);
+    osc.stop(startTime + dur + 0.015);
     activeNodes.push(osc);
   };
 
@@ -79,60 +76,35 @@ export function playThermalPrinterSound(): () => void {
 
     const base = ctx.currentTime + 0.01;
 
-    // 1. Loud crisp digital wake chirp (0.00s - 0.11s)
-    playTone(1046.5, 1046.5, base, 0.06, 0.26); // C6
-    playTone(1318.5, 1318.5, base + 0.045, 0.085, 0.30); // E6
-    playTone(2637.0, 2637.0, base + 0.045, 0.06, 0.10); // crisp octave sparkle
+    // Warm lowpass bus for silky sync tones (zero harsh piercing edge)
+    const chimeFilter = ctx.createBiquadFilter();
+    chimeFilter.type = 'lowpass';
+    chimeFilter.frequency.setValueAtTime(1850, base);
+    chimeFilter.Q.setValueAtTime(0.7, base);
+    chimeFilter.connect(master);
 
-    // 2. Smooth loud high-register electric digital data/print stream (0.12s - 1.54s)
-    // Pure crystal sine shimmer gliding upward — unmistakably digital & electric, zero rumble
-    const shimmer = ctx.createOscillator();
-    shimmer.type = 'sine';
-    shimmer.frequency.setValueAtTime(1180, base + 0.12);
-    shimmer.frequency.exponentialRampToValueAtTime(1960, base + 1.52);
-
-    const shimmerGain = ctx.createGain();
-    shimmerGain.gain.setValueAtTime(0.0001, base + 0.12);
-    shimmerGain.gain.linearRampToValueAtTime(0.11, base + 0.26);
-    shimmerGain.gain.setValueAtTime(0.095, base + 1.32);
-    shimmerGain.gain.exponentialRampToValueAtTime(0.0001, base + 1.54);
-
-    shimmer.connect(shimmerGain);
-    shimmerGain.connect(master);
-    shimmer.start(base + 0.12);
-    shimmer.stop(base + 1.56);
-    activeNodes.push(shimmer);
-
-    // Subtle upper harmonic shimmer for clear presence on phone speakers
-    const shimmerOver = ctx.createOscillator();
-    shimmerOver.type = 'sine';
-    shimmerOver.frequency.setValueAtTime(2360, base + 0.12);
-    shimmerOver.frequency.exponentialRampToValueAtTime(3920, base + 1.52);
-
-    const shimmerOverGain = ctx.createGain();
-    shimmerOverGain.gain.setValueAtTime(0.0001, base + 0.12);
-    shimmerOverGain.gain.linearRampToValueAtTime(0.04, base + 0.26);
-    shimmerOverGain.gain.setValueAtTime(0.032, base + 1.32);
-    shimmerOverGain.gain.exponentialRampToValueAtTime(0.0001, base + 1.54);
-
-    shimmerOver.connect(shimmerOverGain);
-    shimmerOverGain.connect(master);
-    shimmerOver.start(base + 0.12);
-    shimmerOver.stop(base + 1.56);
-    activeNodes.push(shimmerOver);
-
-    // Bright crystalline digital pulse notes evenly paced along the smooth glide
-    const scaleNotes = [1318.5, 1568.0, 1760.0, 1975.5, 2093.0, 1975.5, 2093.0, 2349.3];
-    for (let i = 0; i < scaleNotes.length; i++) {
-      const t = base + 0.18 + i * 0.165;
-      playTone(scaleNotes[i], scaleNotes[i], t, 0.095, 0.14);
+    // 1. Clean soft ascending "ti ti ti ti" sync tones matched to cubic-bezier(0.26, 0.72, 0.34, 1) emergence
+    const syncNotes = [
+      { freq: 587.33, offset: 0.18, gain: 0.21 }, // D5 — header emerges
+      { freq: 659.25, offset: 0.36, gain: 0.22 }, // E5 — Thank you! emerges
+      { freq: 783.99, offset: 0.56, gain: 0.23 }, // G5 — amount & divider emerge
+      { freq: 880.0, offset: 0.78, gain: 0.24 },  // A5 — party card emerges
+      { freq: 1046.5, offset: 1.02, gain: 0.26 }, // C6 — QR code settles out
+    ];
+    for (let i = 0; i < syncNotes.length; i++) {
+      const { freq, offset, gain } = syncNotes[i];
+      const t = base + offset;
+      playTone(freq, t, 0.13, gain, 'sine', 0.007, chimeFilter);
+      playTone(freq * 2, t, 0.065, gain * 0.24, 'sine', 0.005, chimeFilter);
     }
 
-    // 3. Loud bright digital completion chime (1.55s - 1.98s)
-    playTone(1046.5, 1046.5, base + 1.55, 0.22, 0.24); // C6
-    playTone(1318.5, 1318.5, base + 1.61, 0.24, 0.28); // E6
-    playTone(1568.0, 1568.0, base + 1.67, 0.28, 0.30); // G6
-    playTone(2093.0, 2093.0, base + 1.72, 0.32, 0.24); // C7 sparkle
+    // 2. Payment-terminal "approved / accepted" two-note ascending chime right as LED turns green (92% = 1.29s)
+    const okAt = base + 1.29;
+    playTone(880.0, okAt, 0.24, 0.34, 'sine', 0.005);
+    playTone(1760.0, okAt, 0.16, 0.11, 'sine', 0.004);
+    playTone(1318.5, okAt + 0.105, 0.44, 0.38, 'sine', 0.005);
+    playTone(1975.5, okAt + 0.105, 0.34, 0.14, 'sine', 0.004);
+    playTone(2637.0, okAt + 0.115, 0.32, 0.10, 'sine', 0.004);
   } catch {
     // Ignore audio errors on restricted devices
   }

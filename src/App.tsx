@@ -1338,8 +1338,16 @@ function BillingApp() {
     );
   }
 
+  const showPaymentsTheme =
+    screen === 'partyLedger' || (screen === 'home' && homeTab === 'payments');
+
   return (
-      <main className="max-w-[480px] mx-auto px-4 pt-4">
+    <>
+      <div
+        aria-hidden="true"
+        className={`pay-ambient-bg ${showPaymentsTheme ? 'is-active' : ''}`}
+      />
+      <main className="relative z-[1] max-w-[480px] mx-auto px-4 pt-4">
       <OfflineBanner />
       {screen === 'home' && (
         <HomeView
@@ -1714,6 +1722,7 @@ function BillingApp() {
 
       <Toast message={toastMsg} />
     </main>
+    </>
   );
 }
 
