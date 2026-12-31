@@ -23,6 +23,7 @@ import {
 import { iso, M, N, nice, R, rs } from '../lib/format';
 import { PaymentsTabView } from './PaymentsTabView';
 import { PWAInstallButton } from './PWAInstallButton';
+import invoxLogoUrl from '../assets/invox-logo.webp';
 
 interface HomeViewProps {
   profile: BusinessProfile;
@@ -197,10 +198,19 @@ export function HomeView(props: HomeViewProps) {
           type="button"
           onClick={onOpenProfile}
           aria-label="Open business profile"
-          className="w-[46px] h-[46px] rounded-full flex-none font-bold text-base bg-[var(--ink)] text-[var(--bg)] bg-cover bg-center border border-[var(--line)] cursor-pointer active:scale-95 transition overflow-hidden"
+          className="w-[46px] h-[46px] rounded-[14px] flex-none bg-cover bg-center border border-[var(--line)] cursor-pointer active:scale-95 transition overflow-hidden bg-white shadow-sm"
           style={profile.logo ? { backgroundImage: `url("${profile.logo}")` } : undefined}
         >
-          {profile.logo ? '' : (profile.name || 'B').charAt(0).toUpperCase()}
+          {profile.logo ? (
+            ''
+          ) : (
+            <img
+              src={invoxLogoUrl}
+              alt="Invox"
+              decoding="sync"
+              className="w-full h-full object-cover"
+            />
+          )}
         </button>
         <button
           type="button"
@@ -533,7 +543,24 @@ export function HomeView(props: HomeViewProps) {
 
       {/* Menu Tab */}
       {homeTab === 'menu' && (
-        <div className="glass-card rounded-[22px] px-4 py-1.5 anim-rise">
+        <div className="space-y-3 anim-rise">
+          <div className="glass-card rounded-[20px] px-4 py-3 flex items-center gap-3">
+            <img
+              src={invoxLogoUrl}
+              alt="Invox"
+              decoding="sync"
+              className="w-10 h-10 rounded-[12px] shrink-0 shadow-[0_6px_16px_rgba(91,33,182,0.18)]"
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="text-[19px] font-extrabold tracking-tight text-[#13022c] dark:text-white">
+                Invox
+              </div>
+              <div className="text-[11px] font-light tracking-[0.1em] text-[var(--mut)]">
+                by Xotific
+              </div>
+            </div>
+          </div>
+          <div className="glass-card rounded-[22px] px-4 py-1.5">
           {/* Sale */}
           <MenuGroup
             label="Sale"
@@ -630,6 +657,7 @@ export function HomeView(props: HomeViewProps) {
             <span>Backup and restore</span>
             <ChevronRight className="w-4 h-4 text-[var(--mut)]" />
           </button>
+          </div>
         </div>
       )}
 

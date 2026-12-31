@@ -4,8 +4,26 @@ import {
 } from '../types/billing';
 
 const PREFIX = 'xotific_cache_v1';
+const LAST_UID_KEY = `${PREFIX}_last_uid`;
 const firmsKey = (uid: string) => `${PREFIX}_firms_${uid}`;
 const snapKey = (uid: string, firmId: string) => `${PREFIX}_snap_${uid}_${firmId}`;
+
+export function readLastUid(): string {
+  try {
+    return localStorage.getItem(LAST_UID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveLastUid(uid: string): void {
+  try {
+    if (uid) localStorage.setItem(LAST_UID_KEY, uid);
+    else localStorage.removeItem(LAST_UID_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function readCachedFirms(uid: string): FirmSummary[] | null {
   try {

@@ -60,7 +60,9 @@ import {
   clearUserCache,
   readCachedFirms,
   readCachedSnapshot,
+  readLastUid,
   removeCachedFirmSnapshot,
+  saveLastUid,
   writeCachedFirms,
   writeCachedSnapshot,
 } from './lib/localCache';
@@ -73,6 +75,7 @@ import { FirmsView } from './components/FirmsView';
 import { GeneralReportsView } from './components/GeneralReportsView';
 import { GstReportsView } from './components/GstReportsView';
 import { HomeView } from './components/HomeView';
+import { InvoxSplash } from './components/InvoxSplash';
 import { InvoicePreviewView } from './components/InvoicePreviewView';
 import { CustomerEditorView, SupplierEditorView } from './components/PartyEditorView';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -136,16 +139,31 @@ const EMPTY_SNAPSHOT: BillingSnapshot = {
 };
 
 function BillingApp() {
+  const [bootCache] = useState(() => {
+    const uid = readLastUid();
+    if (!uid) return { uid: '', firms: [] as FirmSummary[], firmId: DEFAULT_FIRM_ID, snap: null as BillingSnapshot | null };
+    const cachedFirms = readCachedFirms(uid) || [];
+    const storedId = readStoredFirmId(uid);
+    const firmId =
+      storedId && (storedId === DEFAULT_FIRM_ID || cachedFirms.some((f) => f.id === storedId))
+        ? storedId
+        : cachedFirms[0]?.id || DEFAULT_FIRM_ID;
+    const snap = readCachedSnapshot(uid, firmId);
+    return { uid, firms: cachedFirms, firmId, snap };
+  });
+
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashDone = useCallback(() => setShowSplash(false), []);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState('');
   const [loadingData, setLoadingData] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const lastSyncRef = useRef<number>(0);
-  const cacheReadyRef = useRef<boolean>(false);
-  const [data, setData] = useState<BillingSnapshot>(EMPTY_SNAPSHOT);
-  const [firms, setFirms] = useState<FirmSummary[]>([]);
-  const [activeFirmId, setActiveFirmId] = useState<string>(DEFAULT_FIRM_ID);
+  const cacheReadyRef = useRef<boolean>(Boolean(bootCache.snap));
+  const [data, setData] = useState<BillingSnapshot>(bootCache.snap || EMPTY_SNAPSHOT);
+  const [firms, setFirms] = useState<FirmSummary[]>(bootCache.firms);
+  const [activeFirmId, setActiveFirmId] = useState<string>(bootCache.firmId);
 
   const [screen, setScreen] = useState<ScreenId>('home');
   const [homeTab, setHomeTab] = useState<HomeTab>('tx');
@@ -500,10 +518,17 @@ function BillingApp() {
   }, [user, handleManualSync]);
 
   useEffect(() => {
+    if (bootCache.snap) {
+      applyTheme(bootCache.snap.settings.dark);
+    }
+  }, [bootCache.snap]);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       setAuthReady(true);
       if (!u) {
+        saveLastUid('');
         cacheReadyRef.current = false;
         setData(EMPTY_SNAPSHOT);
         setFirms([]);
@@ -511,6 +536,7 @@ function BillingApp() {
         goScreen('home', { replace: true, homeTab: 'tx' });
         return;
       }
+      saveLastUid(u.uid);
 
       // 1. Instant paint from local cache (zero waiting on network)
       const cachedFirms = readCachedFirms(u.uid) || [];
@@ -1308,57 +1334,34 @@ function BillingApp() {
     );
   };
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-3">
-          <img
-            src="/icon.svg"
-            alt="Xotific Billing"
-            className="w-12 h-12 rounded-2xl shadow-sm"
-          />
-          <div className="text-sm font-bold tracking-tight">Xotific Billing</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <AuthGate onSignIn={handleSignIn} errorMsg={authError} />;
-  }
-
-  if (loadingData) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="glass-card rounded-3xl px-6 py-5 text-center">
-          <div className="font-bold text-base mb-1">Syncing your billing book…</div>
-          <div className="text-xs text-[var(--mut)]">{user.email}</div>
-        </div>
-      </div>
-    );
-  }
-
   const showPaymentsTheme =
     screen === 'partyLedger' || (screen === 'home' && homeTab === 'payments');
 
+  const showAppShell = Boolean(user || (!authReady && bootCache.snap));
+
   return (
     <>
-      <div
-        aria-hidden="true"
-        className={`pay-ambient-bg ${showPaymentsTheme ? 'is-active' : ''}`}
-      />
-      <main className="relative z-[1] max-w-[480px] mx-auto px-4 pt-4">
-      <OfflineBanner />
-      {screen === 'home' && (
-        <HomeView
-          profile={data.profile}
-          sales={data.sales}
-          customers={data.customers}
-          ledgerPayments={data.ledgerPayments}
-          homeTab={homeTab}
-          firmsCount={firms.length}
-          syncing={syncing}
-          onSync={() => void handleManualSync(false)}
+      {showSplash && <InvoxSplash onDone={handleSplashDone} />}
+      {!showAppShell ? (
+        <AuthGate onSignIn={handleSignIn} errorMsg={authError} />
+      ) : (
+        <>
+          <div
+            aria-hidden="true"
+            className={`pay-ambient-bg ${showPaymentsTheme ? 'is-active' : ''}`}
+          />
+          <main className="relative z-[1] max-w-[480px] mx-auto px-4 pt-4">
+          <OfflineBanner />
+          {screen === 'home' && (
+            <HomeView
+              profile={data.profile}
+              sales={data.sales}
+              customers={data.customers}
+              ledgerPayments={data.ledgerPayments}
+              homeTab={homeTab}
+              firmsCount={firms.length}
+              syncing={syncing || loadingData}
+              onSync={() => void handleManualSync(false)}
           onSetHomeTab={changeHomeTab}
           onOpenProfile={() => goScreen('profileView')}
           onOpenFirms={() => goScreen('firms')}
@@ -1418,7 +1421,7 @@ function BillingApp() {
         />
       )}
 
-      {(screen === 'profileView' || screen === 'profileForm') && (
+      {user && (screen === 'profileView' || screen === 'profileForm') && (
         <ProfileView
           key={`${activeFirmId}-${screen}`}
           mode={screen === 'profileView' ? 'view' : 'form'}
@@ -1435,7 +1438,7 @@ function BillingApp() {
         />
       )}
 
-      {screen === 'newFirmForm' && (
+      {user && screen === 'newFirmForm' && (
         <ProfileView
           key="new-firm-form"
           mode="form"
@@ -1659,7 +1662,7 @@ function BillingApp() {
         />
       )}
 
-      {screen === 'stockSummary' && (
+      {user && screen === 'stockSummary' && (
         <StockSummaryView
           profile={data.profile}
           products={data.items}
@@ -1678,7 +1681,7 @@ function BillingApp() {
         />
       )}
 
-      {screen === 'settings' && (
+      {user && screen === 'settings' && (
         <SettingsView
           settings={data.settings}
           user={user}
@@ -1722,6 +1725,8 @@ function BillingApp() {
 
       <Toast message={toastMsg} />
     </main>
+        </>
+      )}
     </>
   );
 }

@@ -14,11 +14,11 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: ['invox-logo-256.png', 'icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: basePath,
-          name: 'Xotific Billing',
-          short_name: 'Xotific',
+          name: 'Invox',
+          short_name: 'Invox',
           description:
             'GST billing, invoicing, inventory, and accounting book synced securely with your Google account.',
           theme_color: '#f4f5f8',

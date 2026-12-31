@@ -710,6 +710,79 @@
   animation: greetingReveal 1.52s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ─── Single 1.50s Invox Launch Splash ─── */
+.invox-splash-root {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, rgba(91, 33, 182, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(91, 33, 182, 0.04) 1px, transparent 1px);
+  background-size: 42px 42px;
+  transition: opacity 0.22s ease-out;
+  will-change: opacity;
+}
+
+.invox-splash-exit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes invoxLogoJourney {
+  0% {
+    opacity: 1;
+    transform: translate3d(68px, 0, 0) scale(0.84);
+  }
+  24% {
+    opacity: 1;
+    transform: translate3d(68px, 0, 0) scale(1);
+  }
+  58%,
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes invoxLetterReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 108%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes invoxSubReveal {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.24em;
+    transform: translate3d(0, 7px, 0);
+  }
+  100% {
+    opacity: 1;
+    letter-spacing: 0.14em;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.invox-splash-logo {
+  animation: invoxLogoJourney 0.92s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.invox-splash-letter {
+  opacity: 0;
+  animation: invoxLetterReveal 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.invox-splash-sub {
+  opacity: 0;
+  animation: invoxSubReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.62s both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-rise,
   .anim-sheet,
@@ -717,8 +790,13 @@
   .anim-pay-field,
   .anim-receipt-print,
   .anim-printer-led,
-  .anim-receipt-greeting {
+  .anim-receipt-greeting,
+  .invox-splash-logo,
+  .invox-splash-letter,
+  .invox-splash-sub {
     animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
 

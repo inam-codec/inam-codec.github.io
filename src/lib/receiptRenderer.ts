@@ -6,6 +6,7 @@ export interface ReceiptData {
   receiptNo: string;
   businessName: string;
   businessPhone: string;
+  businessGstin?: string;
   businessLogo?: string;
   signatureDataUrl?: string;
   customerName: string;
@@ -15,6 +16,8 @@ export interface ReceiptData {
   received: number;
   previousBalance: number;
   currentBalance: number;
+  invoiceNo?: string;
+  billTotal?: number;
   method?: string;
   details?: string;
   cheques?: ChequeItem[];
@@ -42,16 +45,18 @@ export function buildReceiptQrText(info: ReceiptData): string {
       : [];
 
   const lines = [
-    `PAYMENT RECEIPT (PAYMENT-IN)`,
+    `PAYMENT RECEIPT (RECEIVED)`,
     `Receipt ID: ${info.receiptNo}`,
-    `Date: ${info.dateLabel}${info.timeLabel ? ` ${info.timeLabel}` : ''}`,
-    `For: ${info.businessName || 'Authorized Business'}`,
+    info.invoiceNo ? `Invoice No.: ${info.invoiceNo}` : '',
+    `Payment Date: ${info.dateLabel}${info.timeLabel ? ` ${info.timeLabel}` : ''}`,
+    `Business: ${info.businessName || 'Invox'}`,
     info.businessPhone ? `Phone: ${info.businessPhone}` : '',
-    `Party: ${info.customerName}`,
-    info.customerPhone ? `Party Phone: ${info.customerPhone}` : '',
-    `Received: ${M(info.received)}`,
-    `Previous Balance: ${M(info.previousBalance)}`,
-    `Current Balance: ${M(info.currentBalance)}`,
+    info.businessGstin ? `GSTIN: ${info.businessGstin}` : '',
+    `Customer: ${info.customerName}`,
+    info.customerPhone ? `Customer Phone: ${info.customerPhone}` : '',
+    info.billTotal != null ? `Bill Total: ${M(info.billTotal)}` : `Previous Balance: ${M(info.previousBalance)}`,
+    `Total Paid: ${M(info.received)}`,
+    `Balance Due: ${M(info.currentBalance)}`,
     info.method
       ? `Mode: ${
           info.cheques && info.cheques.length > 1
@@ -86,13 +91,13 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTMLCanvasElement> {
-  const hasSign = Boolean(info.signatureDataUrl && info.signatureDataUrl.startsWith('data:image/'));
   const hasLogo = Boolean(info.businessLogo && info.businessLogo.startsWith('data:image/'));
+  const hasGstin = Boolean(info.businessGstin && info.businessGstin.trim());
   const multiCheques = info.cheques && info.cheques.length > 1 ? info.cheques : [];
   const multiH = multiCheques.length > 0 ? 22 + multiCheques.length * 30 : 0;
-  const sigH = hasSign ? 54 : 30;
+  const gstH = hasGstin ? 18 : 0;
   const W = 400;
-  const H = 640 + sigH + multiH;
+  const H = 696 + multiH + gstH;
   const SCALE = 3; // Print-grade crisp HD output
   const canvas = document.createElement('canvas');
   canvas.width = W * SCALE;
@@ -104,25 +109,27 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
 
   const font = "'Urbanist', system-ui, -apple-system, sans-serif";
   const ink = '#14151a';
-  const mut = '#7a7e8c';
-  const line = '#e7eaf1';
+  const mut = '#6b7280';
+  const line = '#e5e7eb';
   const pillBg = '#f4f6fa';
+  const emeraldDark = '#0b6b57';
   const ok = '#059669';
-  const gold = '#b45309';
+  const okBg = '#dcfce7';
+  const okText = '#047857';
+  const dueRed = '#dc2626';
 
-  // Soft airy backdrop for clean exported ticket image (matches reference)
   ctx.fillStyle = '#f2f4f8';
   ctx.fillRect(0, 0, W, H);
 
-  const x0 = 26;
-  const y0 = 24;
-  const tw = W - 52;
-  const th = H - 48;
-  const r = 22;
-  const notchY = y0 + 168;
-  const notchR = 12;
+  const x0 = 24;
+  const y0 = 22;
+  const tw = W - 48;
+  const th = H - 44;
+  const r = 20;
+  const notchY = y0 + 210;
+  const notchR = 11;
   const scallopCount = 6;
-  const scallopR = 12;
+  const scallopR = 11;
 
   const traceTicket = () => {
     ctx.beginPath();
@@ -135,15 +142,13 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     // Right bottom corner
     ctx.lineTo(x0 + tw, y0 + th);
 
-    // Bottom scalloped semicircle cutouts (matching reference ticket)
+    // Scalloped bottom cutouts
     const step = tw / scallopCount;
     for (let i = scallopCount - 1; i >= 0; i--) {
       const centerX = x0 + (i + 0.5) * step;
-      const rightEdge = centerX + scallopR;
-      const leftEdge = centerX - scallopR;
-      ctx.lineTo(rightEdge, y0 + th);
+      ctx.lineTo(centerX + scallopR, y0 + th);
       ctx.arc(centerX, y0 + th, scallopR, 0, Math.PI, true);
-      ctx.lineTo(leftEdge, y0 + th);
+      ctx.lineTo(centerX - scallopR, y0 + th);
     }
 
     ctx.lineTo(x0, y0 + th);
@@ -155,45 +160,52 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     ctx.closePath();
   };
 
-  // Soft modern drop shadow
+  // Drop shadow
   ctx.save();
   traceTicket();
-  ctx.shadowColor = 'rgba(20, 26, 44, 0.08)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 10;
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 8;
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.restore();
 
-  // Pure crisp white ticket fill
+  // Clip to ticket so top emerald bar follows rounded corners
   ctx.save();
   traceTicket();
+  ctx.clip();
+
   ctx.fillStyle = '#ffffff';
-  ctx.fill();
+  ctx.fillRect(x0, y0, tw, th);
+
+  // Top deep emerald accent strip matching reference receipt
+  ctx.fillStyle = emeraldDark;
+  ctx.fillRect(x0, y0, tw, 8);
   ctx.restore();
 
   const cx = x0 + tw / 2;
-  const lx = x0 + 28;
-  const rx = x0 + tw - 28;
+  const lx = x0 + 24;
+  const rx = x0 + tw - 24;
+  const innerW = tw - 48;
 
-  // Top centered icon (business logo or clean emerald check badge)
+  // Top centered business logo or emerald check badge
   let drewLogo = false;
   if (hasLogo && info.businessLogo) {
     const logoImg = await loadImage(info.businessLogo);
     if (logoImg && logoImg.width && logoImg.height) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, y0 + 52, 26, 0, Math.PI * 2);
+      ctx.arc(cx, y0 + 50, 24, 0, Math.PI * 2);
       ctx.clip();
-      const k = Math.max(52 / logoImg.width, 52 / logoImg.height);
+      const k = Math.max(48 / logoImg.width, 48 / logoImg.height);
       const dw = logoImg.width * k;
       const dh = logoImg.height * k;
-      ctx.drawImage(logoImg, cx - dw / 2, y0 + 52 - dh / 2, dw, dh);
+      ctx.drawImage(logoImg, cx - dw / 2, y0 + 50 - dh / 2, dw, dh);
       ctx.restore();
       ctx.beginPath();
-      ctx.arc(cx, y0 + 52, 26, 0, Math.PI * 2);
+      ctx.arc(cx, y0 + 50, 24, 0, Math.PI * 2);
       ctx.strokeStyle = line;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
       drewLogo = true;
     }
@@ -201,7 +213,7 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
 
   if (!drewLogo) {
     ctx.beginPath();
-    ctx.arc(cx, y0 + 52, 26, 0, Math.PI * 2);
+    ctx.arc(cx, y0 + 50, 24, 0, Math.PI * 2);
     ctx.fillStyle = '#ecfdf5';
     ctx.fill();
     ctx.strokeStyle = '#a7f3d0';
@@ -209,105 +221,117 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     ctx.stroke();
 
     ctx.strokeStyle = ok;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx - 8, y0 + 52.5);
-    ctx.lineTo(cx - 2.5, y0 + 58);
-    ctx.lineTo(cx + 9, y0 + 46);
+    ctx.moveTo(cx - 7, y0 + 50.5);
+    ctx.lineTo(cx - 2, y0 + 55.5);
+    ctx.lineTo(cx + 8, y0 + 44.5);
     ctx.stroke();
   }
 
-  // Bold centered heading & 2-line clean confirmation
+  // Heading, subtitle, RECEIVED pill, business info line
   ctx.textAlign = 'center';
   ctx.fillStyle = ink;
-  ctx.font = `800 22px ${font}`;
-  ctx.fillText('Thank you!', cx, y0 + 105);
+  ctx.font = `800 24px ${font}`;
+  ctx.fillText('Thank you!', cx, y0 + 104);
 
   ctx.fillStyle = mut;
   ctx.font = `500 12.5px ${font}`;
-  ctx.fillText('Your payment has been received', cx, y0 + 127);
-  ctx.fillText('successfully', cx, y0 + 144);
+  ctx.fillText('Your payment receipt has been issued', cx, y0 + 126);
 
-  // Clean mid dashed perforation divider
+  // RECEIVED pill badge
+  const pillW = 86;
+  const pillHTop = 22;
+  ctx.fillStyle = okBg;
+  ctx.beginPath();
+  ctx.roundRect(cx - pillW / 2, y0 + 140, pillW, pillHTop, 11);
+  ctx.fill();
+  ctx.fillStyle = okText;
+  ctx.font = `800 10px ${font}`;
+  ctx.fillText('RECEIVED', cx, y0 + 154.5);
+
+  // Business name · phone
+  const bizLine = [info.businessName || 'Invox', info.businessPhone || '']
+    .filter(Boolean)
+    .join(' · ');
+  ctx.fillStyle = mut;
+  ctx.font = `500 11.5px ${font}`;
+  ctx.fillText(bizLine.slice(0, 44), cx, y0 + 186);
+
+  // Dashed mid divider with semicircular side cutouts
   ctx.save();
   ctx.setLineDash([5, 5]);
-  ctx.strokeStyle = '#dfe3ec';
-  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = '#d1d5db';
+  ctx.lineWidth = 1.25;
   ctx.beginPath();
-  ctx.moveTo(x0 + 26, notchY);
-  ctx.lineTo(x0 + tw - 26, notchY);
+  ctx.moveTo(x0 + 22, notchY);
+  ctx.lineTo(x0 + tw - 22, notchY);
   ctx.stroke();
   ctx.restore();
 
-  // Row 1: RECEIPT ID | Amount
+  // Row 1: RECEIPT ID | AMOUNT
   let cy = notchY + 34;
   ctx.textAlign = 'left';
   ctx.fillStyle = mut;
-  ctx.font = `600 10.5px ${font}`;
+  ctx.font = `700 10px ${font}`;
   ctx.fillText('RECEIPT ID', lx, cy);
-
   ctx.textAlign = 'right';
-  ctx.fillText('Amount', rx, cy);
+  ctx.fillText('AMOUNT', rx, cy);
 
-  cy += 20;
+  cy += 21;
   ctx.textAlign = 'left';
   ctx.fillStyle = ink;
-  ctx.font = `700 14.5px ${font}`;
-  ctx.fillText(info.receiptNo, lx, cy);
-
+  ctx.font = `700 13.5px ${font}`;
+  ctx.fillText(info.receiptNo.slice(0, 22), lx, cy);
   ctx.textAlign = 'right';
   ctx.fillStyle = ok;
-  ctx.font = `800 16px ${font}`;
+  ctx.font = `800 19px ${font}`;
   ctx.fillText(M(info.received), rx, cy);
 
-  // Row 2: DATE & TIME | PREVIOUS BAL
-  cy += 30;
+  // Row 2: PAYMENT DATE | INVOICE NO.
+  cy += 31;
   ctx.textAlign = 'left';
   ctx.fillStyle = mut;
-  ctx.font = `600 10.5px ${font}`;
-  ctx.fillText('DATE & TIME', lx, cy);
-
+  ctx.font = `700 10px ${font}`;
+  ctx.fillText('PAYMENT DATE', lx, cy);
   ctx.textAlign = 'right';
-  ctx.fillText('PREVIOUS BAL', rx, cy);
+  ctx.fillText(info.invoiceNo ? 'INVOICE NO.' : 'TIME', rx, cy);
 
   cy += 20;
   ctx.textAlign = 'left';
   ctx.fillStyle = ink;
   ctx.font = `700 13.5px ${font}`;
-  ctx.fillText(`${info.dateLabel}${info.timeLabel ? ` · ${info.timeLabel}` : ''}`, lx, cy);
-
+  ctx.fillText(info.dateLabel, lx, cy);
   ctx.textAlign = 'right';
-  ctx.font = `700 13.5px ${font}`;
-  ctx.fillText(M(info.previousBalance), rx, cy);
+  ctx.fillText((info.invoiceNo || info.timeLabel || 'Payment-In').slice(0, 22), rx, cy);
 
-  // Soft rounded party & balance box (matches reference card pill!)
-  cy += 22;
-  const pillH = 66 + multiH;
+  // Customer pill card with emerald circular initial badge
+  cy += 26;
+  const custPillH = 66 + multiH;
   ctx.fillStyle = pillBg;
   ctx.beginPath();
-  ctx.roundRect(lx, cy, tw - 56, pillH, 14);
+  ctx.roundRect(lx, cy, innerW, custPillH, 14);
   ctx.fill();
 
-  // Overlapping gold + emerald circles mark on left (sleek reference emblem)
-  const markX = lx + 26;
-  const markY = cy + 33;
+  const avX = lx + 30;
+  const avY = cy + 33;
   ctx.beginPath();
-  ctx.arc(markX - 5, markY, 10, 0, Math.PI * 2);
-  ctx.fillStyle = '#eab308';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(markX + 6, markY, 10, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(16, 185, 129, 0.90)';
+  ctx.arc(avX, avY, 17, 0, Math.PI * 2);
+  ctx.fillStyle = emeraldDark;
   ctx.fill();
 
-  // Customer name & current balance + mode inside pill
-  const textX = lx + 52;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 14px ${font}`;
+  ctx.fillText((info.customerName || 'C').trim().charAt(0).toUpperCase(), avX, avY + 5);
+
+  const tx = lx + 58;
   ctx.textAlign = 'left';
   ctx.fillStyle = ink;
-  ctx.font = `700 13.5px ${font}`;
-  ctx.fillText(info.customerName.slice(0, 26), textX, cy + 28);
+  ctx.font = `700 14px ${font}`;
+  ctx.fillText(info.customerName.slice(0, 28), tx, cy + 28);
 
   const modeLabel =
     multiCheques.length > 0
@@ -316,17 +340,12 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
         ? info.details
           ? `${info.method} · ${info.details}`
           : info.method
-        : '';
-  const balText =
-    info.currentBalance > 0
-      ? `Bal. ${M(info.currentBalance)}`
-      : 'Settled';
-  ctx.fillStyle = info.currentBalance > 0 ? gold : ok;
-  ctx.font = `600 11.5px ${font}`;
-  const subLine = modeLabel ? `${balText}  •  ${modeLabel}` : balText;
-  ctx.fillText(subLine.slice(0, 34), textX, cy + 47);
+        : 'Payment';
+  ctx.fillStyle = mut;
+  ctx.font = `500 12px ${font}`;
+  ctx.fillText(modeLabel.slice(0, 36), tx, cy + 47);
 
-  // Multi-cheque breakdown rows inside the pill
+  // Multi-cheque breakdown rows inside customer pill
   if (multiCheques.length > 0) {
     let ry = cy + 62;
     ctx.strokeStyle = '#e1e5ef';
@@ -364,50 +383,70 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     }
   }
 
-  cy += pillH + 22;
-
-  // Compact business name + signature
-  ctx.textAlign = 'center';
-  ctx.fillStyle = ink;
-  ctx.font = `700 12px ${font}`;
-  ctx.fillText(`For: ${info.businessName || 'Authorized Business'}`.slice(0, 38), cx, cy);
-
-  if (hasSign && info.signatureDataUrl) {
-    const sigImg = await loadImage(info.signatureDataUrl);
-    if (sigImg) {
-      const ratio = sigImg.width && sigImg.height ? sigImg.width / sigImg.height : 2.5;
-      const sh = 30;
-      const swSig = Math.min(118, sh * ratio);
-      ctx.drawImage(sigImg, cx - swSig / 2, cy + 5, swSig, sh);
-    }
-    cy += 42;
-  } else {
-    cy += 18;
-  }
-
-  ctx.fillStyle = mut;
-  ctx.font = `500 10px ${font}`;
-  ctx.fillText(
-    info.businessPhone ? `Authorized Signatory · ${info.businessPhone}` : 'Authorized Signatory',
-    cx,
-    cy,
-  );
-
-  // Lower subtle dashed perforation divider
-  const qrTopY = cy + 20;
-  ctx.save();
-  ctx.setLineDash([8, 6]);
-  ctx.strokeStyle = '#eceff5';
-  ctx.lineWidth = 2;
+  // Bordered 3-column summary card: BILL TOTAL | TOTAL PAID | BALANCE DUE
+  cy += custPillH + 16;
+  const sumH = 58;
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(x0, qrTopY);
-  ctx.lineTo(x0 + tw, qrTopY);
+  ctx.roundRect(lx, cy, innerW, sumH, 12);
+  ctx.stroke();
+
+  const colW = innerW / 3;
+  // Vertical dividers
+  ctx.beginPath();
+  ctx.moveTo(lx + colW, cy + 12);
+  ctx.lineTo(lx + colW, cy + sumH - 12);
+  ctx.moveTo(lx + colW * 2, cy + 12);
+  ctx.lineTo(lx + colW * 2, cy + sumH - 12);
+  ctx.stroke();
+
+  const leftVal = info.billTotal != null ? info.billTotal : info.previousBalance;
+  const leftLabel = info.billTotal != null ? 'BILL TOTAL' : 'PREV BAL';
+  const isDue = info.currentBalance > 0;
+
+  const cols = [
+    { label: leftLabel, val: M(leftVal), color: ink },
+    { label: 'TOTAL PAID', val: M(info.received), color: ok },
+    { label: 'BALANCE DUE', val: M(info.currentBalance), color: isDue ? dueRed : ok },
+  ];
+
+  cols.forEach((c, idx) => {
+    const colCx = lx + colW * idx + colW / 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = mut;
+    ctx.font = `700 9.5px ${font}`;
+    ctx.fillText(c.label, colCx, cy + 22);
+    ctx.fillStyle = c.color;
+    ctx.font = `800 13.5px ${font}`;
+    ctx.fillText(c.val, colCx, cy + 43);
+  });
+
+  // Lower subtle dashed divider
+  const divY = cy + sumH + 20;
+  ctx.save();
+  ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(lx, divY);
+  ctx.lineTo(rx, divY);
   ctx.stroke();
   ctx.restore();
 
-  // Centered crisp QR code (replaces barcode from reference image)
-  const qrSize = 112;
-  const qrY = qrTopY + 18;
+  // Framed crisp QR code
+  const qrBoxSize = 128;
+  const qrPad = 8;
+  const qrSize = qrBoxSize - qrPad * 2;
+  const qrBoxY = divY + 18;
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(cx - qrBoxSize / 2, qrBoxY, qrBoxSize, qrBoxSize, 12);
+  ctx.fill();
+  ctx.stroke();
+
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, buildReceiptQrText(info), {
     errorCorrectionLevel: 'M',
@@ -419,13 +458,19 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     },
   });
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(qrCanvas, cx - qrSize / 2, qrY, qrSize, qrSize);
+  ctx.drawImage(qrCanvas, cx - qrSize / 2, qrBoxY + qrPad, qrSize, qrSize);
   ctx.imageSmoothingEnabled = true;
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = mut;
-  ctx.font = `500 10.5px ${font}`;
-  ctx.fillText('Scan QR to verify receipt', cx, qrY + qrSize + 18);
+  ctx.fillStyle = '#374151';
+  ctx.font = `600 11px ${font}`;
+  ctx.fillText('Scan QR to view receipt details', cx, qrBoxY + qrBoxSize + 19);
+
+  if (hasGstin && info.businessGstin) {
+    ctx.fillStyle = mut;
+    ctx.font = `500 10.5px ${font}`;
+    ctx.fillText(`GSTIN: ${info.businessGstin}`, cx, qrBoxY + qrBoxSize + 36);
+  }
 
   return canvas;
 }

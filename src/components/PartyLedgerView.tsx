@@ -448,8 +448,9 @@ export function PartyLedgerView({
     if (!latestPay) return null;
     return {
       receiptNo: latestPay.receiptNo || '1',
-      businessName: profile.name || 'Xotific Billing',
+      businessName: profile.name || 'Invox',
       businessPhone: profile.phone || '',
+      businessGstin: profile.gstin || '',
       businessLogo: profile.logo || '',
       signatureDataUrl: profile.sign || '',
       customerName: partyName,
@@ -459,6 +460,8 @@ export function PartyLedgerView({
       received: latestPay.amount,
       previousBalance: latestPay.prevBal,
       currentBalance: latestPay.runningBal,
+      invoiceNo: latestPay.bill ? `${latestPay.bill.pre}${latestPay.bill.no}` : undefined,
+      billTotal: latestPay.bill ? latestPay.bill.total : undefined,
       method: latestPay.method,
       details: latestPay.details,
       cheques: latestPay.cheques && latestPay.cheques.length > 1 ? latestPay.cheques : undefined,
@@ -901,8 +904,9 @@ export function PartyLedgerView({
                                   paymentEntry: entry.paymentEntry,
                                   data: {
                                     receiptNo: entry.receiptNo || '1',
-                                    businessName: profile.name || 'Xotific Billing',
+                                    businessName: profile.name || 'Invox',
                                     businessPhone: profile.phone || '',
+                                    businessGstin: profile.gstin || '',
                                     businessLogo: profile.logo || '',
                                     signatureDataUrl: profile.sign || '',
                                     customerName: partyName,
@@ -912,6 +916,10 @@ export function PartyLedgerView({
                                     received: entry.amount,
                                     previousBalance: entry.prevBal,
                                     currentBalance: entry.runningBal,
+                                    invoiceNo: entry.bill
+                                      ? `${entry.bill.pre}${entry.bill.no}`
+                                      : undefined,
+                                    billTotal: entry.bill ? entry.bill.total : undefined,
                                     method: entry.method,
                                     details: entry.details,
                                     cheques: entry.cheques,
