@@ -49,7 +49,7 @@ export function buildReceiptQrText(info: ReceiptData): string {
     `Receipt ID: ${info.receiptNo}`,
     info.invoiceNo ? `Invoice No.: ${info.invoiceNo}` : '',
     `Payment Date: ${info.dateLabel}${info.timeLabel ? ` ${info.timeLabel}` : ''}`,
-    `Business: ${info.businessName || 'Invox'}`,
+    `Business: ${info.businessName || 'Aura Invox'}`,
     info.businessPhone ? `Phone: ${info.businessPhone}` : '',
     info.businessGstin ? `GSTIN: ${info.businessGstin}` : '',
     `Customer: ${info.customerName}`,
@@ -253,7 +253,7 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
   ctx.fillText('RECEIVED', cx, y0 + 154.5);
 
   // Business name · phone
-  const bizLine = [info.businessName || 'Invox', info.businessPhone || '']
+  const bizLine = [info.businessName || 'Aura Invox', info.businessPhone || '']
     .filter(Boolean)
     .join(' · ');
   ctx.fillStyle = mut;

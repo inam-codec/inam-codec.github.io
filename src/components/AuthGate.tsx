@@ -48,12 +48,12 @@ export function AuthGate({ onSignIn, errorMsg }: AuthGateProps) {
       <div className="max-w-[440px] w-full mx-auto px-6 pt-2">
         <img
           src={invoxLogoUrl}
-          alt="Invox"
+          alt="Aura Invox"
           decoding="sync"
           className="w-16 h-16 rounded-[18px] mx-auto mb-3 shadow-[0_10px_28px_rgba(91,33,182,0.22)]"
         />
         <h1 className="text-4xl font-extrabold tracking-tight leading-none text-[#13022c] dark:text-white">
-          Invox
+          Aura Invox
         </h1>
         <p className="text-[13px] font-light tracking-[0.08em] text-[var(--mut)] mt-1 mb-4">
           by Xotific

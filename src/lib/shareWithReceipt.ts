@@ -209,7 +209,7 @@ export function buildLatestPartyReceipt(params: {
     running = R(Math.max(0, running - ev.amount));
     latest = {
       receiptNo: String(receiptSeq),
-      businessName: profile.name || 'Invox',
+      businessName: profile.name || 'Aura Invox',
       businessPhone: profile.phone || '',
       businessGstin: profile.gstin || '',
       businessLogo: profile.logo || '',

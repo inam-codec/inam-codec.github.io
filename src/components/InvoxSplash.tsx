@@ -5,23 +5,24 @@ interface InvoxSplashProps {
   onDone: () => void;
 }
 
-const LETTERS = ['I', 'n', 'v', 'o', 'x'];
+const LETTERS = Array.from('Aura Invox');
 
 /**
- * Single 1.50s launch splash:
+ * Single 3.00s launch splash:
  * - Logo is bundled inline (zero network delay, paints at frame 0 in exact center)
- * - 0.00s - 0.30s: Logo pops crisp in center
- * - 0.30s - 0.64s: Logo glides smoothly to the left side
- * - 0.38s - 0.88s: Bold "Invox" animates in beside/above via crisp letter reveals
- * - 0.62s - 0.96s: Thin "by Xotific" animates in below "Invox"
- * - 1.24s - 1.50s: Crisp fade out revealing the already-rendered app immediately underneath
+ * - 0.00s - 0.42s: Logo pops crisp in exact center
+ * - 0.42s - 1.05s: Logo glides smoothly to the left side
+ * - 0.62s - 1.38s: Bold "Aura Invox" animates in beside/above via crisp letter reveals
+ * - 1.08s - 1.56s: Thin "by Xotific" animates in below "Aura Invox"
+ * - 1.56s - 2.70s: Crisp hold showing the full lockup
+ * - 2.70s - 3.00s: Smooth fade out revealing the already-rendered app immediately underneath
  */
 export function InvoxSplash({ onDone }: InvoxSplashProps) {
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
-    const exitTimer = window.setTimeout(() => setExiting(true), 1240);
-    const doneTimer = window.setTimeout(() => onDone(), 1500);
+    const exitTimer = window.setTimeout(() => setExiting(true), 2700);
+    const doneTimer = window.setTimeout(() => onDone(), 3000);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
@@ -35,27 +36,31 @@ export function InvoxSplash({ onDone }: InvoxSplashProps) {
         exiting ? 'invox-splash-exit' : ''
       }`}
     >
-      <div className="flex items-center gap-3.5 select-none">
+      <div className="flex items-center gap-3 select-none">
         <img
           src={invoxLogoUrl}
-          alt="Invox"
+          alt="Aura Invox"
           decoding="sync"
           fetchPriority="high"
-          className="invox-splash-logo w-[76px] h-[76px] rounded-[20px] shrink-0 shadow-[0_12px_28px_rgba(91,33,182,0.18)]"
+          className="invox-splash-logo w-[66px] h-[66px] rounded-[18px] shrink-0 shadow-[0_12px_28px_rgba(91,33,182,0.18)]"
         />
-        <div className="flex flex-col items-start justify-center w-[126px]">
-          <div className="flex items-baseline leading-[0.94] overflow-hidden pr-1">
-            {LETTERS.map((ch, idx) => (
-              <span
-                key={ch + idx}
-                className="invox-splash-letter inline-block text-[44px] font-extrabold tracking-[-0.03em] text-[#13022c]"
-                style={{ animationDelay: `${0.38 + idx * 0.05}s` }}
-              >
-                {ch}
-              </span>
-            ))}
+        <div className="flex flex-col items-start justify-center w-[208px]">
+          <div className="flex items-baseline leading-[0.98] overflow-hidden pr-1 whitespace-nowrap">
+            {LETTERS.map((ch, idx) =>
+              ch === ' ' ? (
+                <span key={`sp-${idx}`} className="inline-block w-[14px] shrink-0" />
+              ) : (
+                <span
+                  key={`${ch}-${idx}`}
+                  className="invox-splash-letter inline-block text-[36px] font-extrabold tracking-[-0.02em] text-[#13022c]"
+                  style={{ animationDelay: `${0.62 + idx * 0.048}s` }}
+                >
+                  {ch}
+                </span>
+              ),
+            )}
           </div>
-          <span className="invox-splash-sub text-[15px] font-light tracking-[0.14em] text-[#5e5c70] mt-1 pl-[2px] whitespace-nowrap">
+          <span className="invox-splash-sub text-[14px] font-light tracking-[0.14em] text-[#5e5c70] mt-1 pl-[2px] whitespace-nowrap">
             by Xotific
           </span>
         </div>

@@ -102,7 +102,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Invox,O=Xotific,C=US"
+              -dname "CN=Aura Invox,O=Xotific,C=US"
             KEYSTORE_SOURCE="Generated debug keystore"
           else
             KEYSTORE_SOURCE="Existing debug keystore"
@@ -191,7 +191,7 @@ jobs:
           const path = require("path");
 
           const APP_ID = "com.xotific.billing";
-          const APP_NAME = "Invox";
+          const APP_NAME = "Aura Invox";
           const APP_HOST = process.env.PAGES_HOST;
           const APP_URL = process.env.SITE_URL;
           const COMPILE_SDK = Number(process.env.COMPILE_SDK || "35");
@@ -217,7 +217,7 @@ jobs:
             "        mavenCentral()",
             "    }",
             "}",
-            "rootProject.name = \"Invox\"",
+            "rootProject.name = \"AuraInvox\"",
             "include(\":app\")",
             "",
           ].join("\n"));
@@ -249,8 +249,8 @@ jobs:
             `        applicationId "${APP_ID}"`,
             "        minSdk 21",
             `        targetSdk ${TARGET_SDK}`,
-            "        versionCode 3",
-            "        versionName \"1.2\"",
+            "        versionCode 4",
+            "        versionName \"1.3\"",
             "    }",
             "",
             "    compileOptions {",
@@ -430,8 +430,8 @@ jobs:
           TAG="apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" "${ASSET_DIR}/invox-debug.apk" \
             --target "$GITHUB_SHA" \
-            --title "Invox APK #${GITHUB_RUN_NUMBER}" \
-            --notes "Full-screen Invox TWA APK pointing to ${SITE_URL} with matching assetlinks.json SHA-256." \
+            --title "Aura Invox APK #${GITHUB_RUN_NUMBER}" \
+            --notes "Full-screen Aura Invox TWA APK pointing to ${SITE_URL} with matching assetlinks.json SHA-256." \
             --latest
 
       - name: Report links & status
@@ -439,7 +439,7 @@ jobs:
         run: |
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/invox-debug.apk"
           {
-            echo "### Invox (GitHub Pages + Full-Screen APK)"
+            echo "### Aura Invox (GitHub Pages + Full-Screen APK)"
             echo ""
             echo "- **Live App URL:** ${SITE_URL}"
             echo "- **Direct APK Download:** ${DIRECT_URL}"

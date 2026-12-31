@@ -448,7 +448,7 @@ export function PartyLedgerView({
     if (!latestPay) return null;
     return {
       receiptNo: latestPay.receiptNo || '1',
-      businessName: profile.name || 'Invox',
+      businessName: profile.name || 'Aura Invox',
       businessPhone: profile.phone || '',
       businessGstin: profile.gstin || '',
       businessLogo: profile.logo || '',
@@ -904,7 +904,7 @@ export function PartyLedgerView({
                                   paymentEntry: entry.paymentEntry,
                                   data: {
                                     receiptNo: entry.receiptNo || '1',
-                                    businessName: profile.name || 'Invox',
+                                    businessName: profile.name || 'Aura Invox',
                                     businessPhone: profile.phone || '',
                                     businessGstin: profile.gstin || '',
                                     businessLogo: profile.logo || '',

@@ -17,8 +17,8 @@ export default defineConfig(() => {
         includeAssets: ['invox-logo-256.png', 'icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: basePath,
-          name: 'Invox',
-          short_name: 'Invox',
+          name: 'Aura Invox',
+          short_name: 'Aura Invox',
           description:
             'GST billing, invoicing, inventory, and accounting book synced securely with your Google account.',
           theme_color: '#ffffff',

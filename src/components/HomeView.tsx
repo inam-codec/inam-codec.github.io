@@ -206,7 +206,7 @@ export function HomeView(props: HomeViewProps) {
           ) : (
             <img
               src={invoxLogoUrl}
-              alt="Invox"
+              alt="Aura Invox"
               decoding="sync"
               className="w-full h-full object-cover"
             />
@@ -547,13 +547,13 @@ export function HomeView(props: HomeViewProps) {
           <div className="glass-card rounded-[20px] px-4 py-3 flex items-center gap-3">
             <img
               src={invoxLogoUrl}
-              alt="Invox"
+              alt="Aura Invox"
               decoding="sync"
               className="w-10 h-10 rounded-[12px] shrink-0 shadow-[0_6px_16px_rgba(91,33,182,0.18)]"
             />
             <div className="min-w-0 leading-tight">
               <div className="text-[19px] font-extrabold tracking-tight text-[#13022c] dark:text-white">
-                Invox
+                Aura Invox
               </div>
               <div className="text-[11px] font-light tracking-[0.1em] text-[var(--mut)]">
                 by Xotific

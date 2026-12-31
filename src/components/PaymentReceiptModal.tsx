@@ -166,7 +166,7 @@ export function PaymentReceiptModal({
         ? `${receipt.method} · ${receipt.details}`
         : receipt.method
       : 'Payment';
-  const bizLine = [receipt.businessName || 'Invox', receipt.businessPhone || '']
+  const bizLine = [receipt.businessName || 'Aura Invox', receipt.businessPhone || '']
     .filter(Boolean)
     .join(' · ');
   const summaryLeftLabel = receipt.billTotal != null ? 'BILL TOTAL' : 'PREV BAL';
@@ -432,7 +432,7 @@ export function PaymentReceiptModal({
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] font-bold text-[#3f2c08]/80 tracking-tight">
-                Invox Thermal Printer
+                Aura Invox Thermal Printer
               </span>
               <div className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#4a340a]/45" />
