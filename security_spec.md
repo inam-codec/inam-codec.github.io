@@ -1,4 +1,4 @@
-# Security Specification — Xotific Billing
+# Security Specification — Invox
 
 ## 1. Data Invariants
 1. Every document lives strictly under `/users/{userId}` where `userId == request.auth.uid` and `request.auth.token.email_verified == true`.
