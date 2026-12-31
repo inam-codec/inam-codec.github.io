@@ -9,6 +9,7 @@ import {
 } from '../lib/receiptRenderer';
 import { playThermalPrinterSound } from '../lib/printerSound';
 import { downloadBlob, M, shareOrDownload } from '../lib/format';
+import { PinchZoomArea } from './PinchZoomArea';
 
 interface PaymentReceiptModalProps {
   receipt: ReceiptData;
@@ -155,8 +156,9 @@ export function PaymentReceiptModal({
           className="w-full max-w-[324px] flex flex-col items-center my-auto"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Receipt printer feed viewport (clipped strictly at slot bottom) */}
-          <div className="relative w-full overflow-hidden rounded-t-[16px]">
+          {/* Receipt printer feed viewport (clipped strictly at slot bottom, pinch-zoomable) */}
+          <PinchZoomArea className="w-full rounded-t-[16px]">
+            <div className="relative w-full overflow-hidden rounded-t-[16px]">
             <div
               key={printRun}
               style={{ clipPath: SERRATED_CLIP }}
@@ -345,7 +347,8 @@ export function PaymentReceiptModal({
 
             {/* Subtle cast shadow at the golden printer slot opening */}
             <div className="pointer-events-none absolute left-0 right-0 bottom-0 h-4 bg-gradient-to-t from-black/30 via-black/8 to-transparent" />
-          </div>
+            </div>
+          </PinchZoomArea>
 
           {/* Brushed Luxury Golden Thermal Printer Chassis */}
           <div className="gold-printer-chassis relative w-[106%] max-w-[348px] rounded-[16px] px-4 py-2.5 z-10">

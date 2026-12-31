@@ -301,14 +301,18 @@ export function PaymentsTabView({
       <div className="ldg-white-pill relative grid grid-cols-3 p-1 rounded-[16px]">
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-[12px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+          className={`pointer-events-none absolute top-1 bottom-1 left-1 rounded-[12px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
             dueFilter === 'due'
               ? 'ldg-morph-gold'
               : dueFilter === 'settled'
                 ? 'ldg-morph-green'
-                : 'ldg-white-card'
+                : 'ldg-white-pill'
           }`}
-          style={{ transform: `translate3d(${filterIndex * 100}%, 0, 0)` }}
+          style={{
+            position: 'absolute',
+            width: 'calc((100% - 8px) / 3)',
+            transform: `translate3d(${filterIndex * 100}%, 0, 0)`,
+          }}
         />
         {(
           [
@@ -323,7 +327,7 @@ export function PaymentsTabView({
               key={val}
               type="button"
               onClick={() => setDueFilter(val)}
-              className="relative z-10 h-9 rounded-[12px] text-xs font-bold cursor-pointer transition-colors duration-150 whitespace-nowrap"
+              className="relative z-10 h-9 w-full min-w-0 px-1 rounded-[12px] text-xs font-bold cursor-pointer transition-colors duration-150 whitespace-nowrap truncate"
               style={{
                 color: active
                   ? val === 'due'
@@ -340,16 +344,17 @@ export function PaymentsTabView({
         })}
       </div>
 
-      {/* Glossy Column Labels */}
-      {filteredRows.length > 0 && (
-        <div className="flex items-center justify-between pl-4 pr-4 -mb-1.5 text-[11px] font-semibold text-[var(--mut)]">
-          <span>Customer</span>
-          <span>Balance due</span>
-        </div>
-      )}
+      {/* Glossy Column Labels + Customer Cards */}
+      <div>
+        {filteredRows.length > 0 && (
+          <div className="flex items-center justify-between px-4 pb-2 pt-0.5 text-[11px] font-semibold text-[var(--mut)] leading-none">
+            <span>Customer</span>
+            <span>Balance due</span>
+          </div>
+        )}
 
-      {/* Individual Glossy Rounded-Rectangle Customer Cards */}
-      <div className="space-y-2.5">
+        {/* Individual Glossy Rounded-Rectangle Customer Cards */}
+        <div className="space-y-2.5">
         {filteredRows.map((row, idx) => {
           const hasDue = row.due > 0;
           const delayMs = Math.min(idx * 16, 110);
@@ -447,6 +452,7 @@ export function PaymentsTabView({
             </div>
           );
         })}
+        </div>
       </div>
 
       {filteredRows.length === 0 && (

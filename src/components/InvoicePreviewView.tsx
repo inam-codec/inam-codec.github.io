@@ -9,6 +9,7 @@ import {
 } from '../types/billing';
 import { canvasToPdfBlob, downloadBlob, shareOrDownload } from '../lib/format';
 import { renderSaleInvoiceCanvas } from '../lib/pdfRenderer';
+import { PinchZoomArea } from './PinchZoomArea';
 import type { SheetAction } from './SheetModal';
 
 interface InvoicePreviewViewProps {
@@ -164,10 +165,12 @@ export function InvoicePreviewView({
         ))}
       </div>
 
-      <canvas
-        ref={canvasRef}
-        className="print-canvas w-full rounded-xl border border-[var(--line)] bg-white"
-      />
+      <PinchZoomArea className="rounded-xl border border-[var(--line)] bg-white overflow-hidden">
+        <canvas
+          ref={canvasRef}
+          className="print-canvas block w-full bg-white"
+        />
+      </PinchZoomArea>
 
       <details className="no-print glass-card rounded-[22px] p-4 mt-3">
         <summary className="font-bold text-sm cursor-pointer">Settings: bank details</summary>
