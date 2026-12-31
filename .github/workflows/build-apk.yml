@@ -363,17 +363,19 @@ jobs:
       - name: Verify debug APK
         run: |
           APK_PATH="twa-android/app/build/outputs/apk/debug/app-debug.apk"
+          OUT_APK="twa-android/app/build/outputs/apk/debug/invox-debug.apk"
           if [ ! -f "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
             echo "ERROR: Expected APK not found: $APK_PATH"
             exit 1
           fi
-          ls -lh "$APK_PATH"
+          cp "$APK_PATH" "$OUT_APK"
+          ls -lh "$OUT_APK"
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: twa-android/app/build/outputs/apk/debug/app-debug.apk
+          name: invox-debug-apk
+          path: twa-android/app/build/outputs/apk/debug/invox-debug.apk
           if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
@@ -384,18 +386,18 @@ jobs:
         run: |
           ASSET_DIR="${RUNNER_TEMP}/release-asset"
           mkdir -p "$ASSET_DIR"
-          cp "twa-android/app/build/outputs/apk/debug/app-debug.apk" "${ASSET_DIR}/app-debug.apk"
+          cp "twa-android/app/build/outputs/apk/debug/invox-debug.apk" "${ASSET_DIR}/invox-debug.apk"
           TAG="apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" "${ASSET_DIR}/app-debug.apk" \
+          gh release create "$TAG" "${ASSET_DIR}/invox-debug.apk" \
             --target "$GITHUB_SHA" \
             --title "Invox APK #${GITHUB_RUN_NUMBER}" \
-            --notes "Full-screen TWA APK pointing to ${SITE_URL} with matching assetlinks.json SHA-256." \
+            --notes "Full-screen Invox TWA APK pointing to ${SITE_URL} with matching assetlinks.json SHA-256." \
             --latest
 
       - name: Report links & status
         if: always()
         run: |
-          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/invox-debug.apk"
           {
             echo "### Invox (GitHub Pages + Full-Screen APK)"
             echo ""
