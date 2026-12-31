@@ -102,7 +102,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Xotific Billing,O=Xotific,C=US"
+              -dname "CN=Invox,O=Xotific,C=US"
             KEYSTORE_SOURCE="Generated debug keystore"
           else
             KEYSTORE_SOURCE="Existing debug keystore"
@@ -191,7 +191,7 @@ jobs:
           const path = require("path");
 
           const APP_ID = "com.xotific.billing";
-          const APP_NAME = "Xotific Billing";
+          const APP_NAME = "Invox";
           const APP_HOST = process.env.PAGES_HOST;
           const APP_URL = process.env.SITE_URL;
           const COMPILE_SDK = Number(process.env.COMPILE_SDK || "35");
@@ -217,7 +217,7 @@ jobs:
             "        mavenCentral()",
             "    }",
             "}",
-            "rootProject.name = \"XotificBilling\"",
+            "rootProject.name = \"Invox\"",
             "include(\":app\")",
             "",
           ].join("\n"));
@@ -388,7 +388,7 @@ jobs:
           TAG="apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" "${ASSET_DIR}/app-debug.apk" \
             --target "$GITHUB_SHA" \
-            --title "Xotific Billing APK #${GITHUB_RUN_NUMBER}" \
+            --title "Invox APK #${GITHUB_RUN_NUMBER}" \
             --notes "Full-screen TWA APK pointing to ${SITE_URL} with matching assetlinks.json SHA-256." \
             --latest
 
@@ -397,7 +397,7 @@ jobs:
         run: |
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
           {
-            echo "### Xotific Billing (GitHub Pages + Full-Screen APK)"
+            echo "### Invox (GitHub Pages + Full-Screen APK)"
             echo ""
             echo "- **Live App URL:** ${SITE_URL}"
             echo "- **Direct APK Download:** ${DIRECT_URL}"
