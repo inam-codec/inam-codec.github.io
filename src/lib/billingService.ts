@@ -25,6 +25,7 @@ import {
   type BillingSnapshot,
   type BillRecord,
   type BusinessProfile,
+  type ChequeItem,
   type Customer,
   type FirmSummary,
   type LedgerPayMethod,
@@ -517,12 +518,7 @@ export async function loadAllBillingData(
     const ts = d.createdAt as Timestamp | undefined;
     const createdAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 0;
     const rawRemarks = String(d.remarks ?? '');
-    const isStandalone = rawRemarks === 'standalone' || rawRemarks.startsWith('standalone|');
-    const cleanRemarks = rawRemarks.startsWith('standalone|')
-      ? rawRemarks.slice('standalone|'.length)
-      : rawRemarks === 'standalone'
-        ? ''
-        : rawRemarks;
+    const decoded = decodeStandaloneRemarks(rawRemarks);
     const rawMethod = String(d.method ?? 'Cash');
     const method: LedgerPayMethod =
       rawMethod === 'UPI' || rawMethod === 'Cheque' ? rawMethod : 'Cash';
@@ -535,11 +531,12 @@ export async function loadAllBillingData(
       date: String(d.date ?? ''),
       method,
       referenceId: String(d.referenceId ?? ''),
-      remarks: cleanRemarks,
+      remarks: decoded.remarks,
       chequeNumber: String(d.chequeNumber ?? ''),
       chequeBank: String(d.chequeBank ?? ''),
       chequeDate: String(d.chequeDate ?? ''),
-      standalone: isStandalone,
+      cheques: decoded.cheques,
+      standalone: decoded.standalone,
       createdAt: ts,
       createdAtMs,
     };
@@ -863,6 +860,80 @@ export async function deleteSale(
   }
 }
 
+function sanitizeCheques(cheques?: ChequeItem[]): ChequeItem[] | undefined {
+  if (!cheques || cheques.length <= 1) return undefined;
+  const cleaned = cheques
+    .map((c) => ({
+      amount: Math.max(0.01, Math.round(N(c.amount) * 100) / 100),
+      chequeNumber: truncStr(c.chequeNumber ?? '', 28),
+      chequeBank: truncStr(c.chequeBank ?? '', 36),
+      chequeDate: /^\d{4}-\d{2}-\d{2}$/.test(String(c.chequeDate ?? ''))
+        ? String(c.chequeDate)
+        : '',
+    }))
+    .filter((c) => c.amount > 0);
+  return cleaned.length > 1 ? cleaned : undefined;
+}
+
+function encodeStandaloneRemarks(userRemarks: string, cheques?: ChequeItem[]): string {
+  const cleanNote = truncStr(userRemarks, 240);
+  if (cheques && cheques.length > 1) {
+    const compact = cheques.map((c) => ({
+      a: c.amount,
+      ...(c.chequeNumber ? { n: c.chequeNumber } : {}),
+      ...(c.chequeBank ? { b: c.chequeBank } : {}),
+      ...(c.chequeDate ? { d: c.chequeDate } : {}),
+    }));
+    const payload = `standalone|__MC__:${JSON.stringify(compact)}`;
+    const full = cleanNote ? `${payload}|${cleanNote}` : payload;
+    if (full.length <= 500) return full;
+    // Drop optional user note first if cheques fill the 500-char field budget
+    return payload.length <= 500 ? payload : truncStr(payload, 500);
+  }
+  const note = truncStr(userRemarks, 480);
+  return note ? `standalone|${note}` : 'standalone';
+}
+
+function decodeStandaloneRemarks(rawRemarks: string): {
+  standalone: boolean;
+  remarks: string;
+  cheques?: ChequeItem[];
+} {
+  const isStandalone = rawRemarks === 'standalone' || rawRemarks.startsWith('standalone|');
+  if (!isStandalone) {
+    return { standalone: false, remarks: rawRemarks };
+  }
+  const body = rawRemarks.startsWith('standalone|')
+    ? rawRemarks.slice('standalone|'.length)
+    : '';
+  if (body.startsWith('__MC__:')) {
+    const rest = body.slice('__MC__:'.length);
+    const sepIdx = rest.indexOf(']|');
+    const jsonStr = sepIdx >= 0 ? rest.slice(0, sepIdx + 1) : rest;
+    const note = sepIdx >= 0 ? rest.slice(sepIdx + 2) : '';
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed)) {
+        const list: ChequeItem[] = parsed
+          .filter((item) => item && typeof item === 'object' && N(item.a) > 0)
+          .map((item) => ({
+            amount: Math.max(0.01, Math.round(N(item.a) * 100) / 100),
+            chequeNumber: item.n ? String(item.n) : '',
+            chequeBank: item.b ? String(item.b) : '',
+            chequeDate:
+              item.d && /^\d{4}-\d{2}-\d{2}$/.test(String(item.d)) ? String(item.d) : '',
+          }));
+        if (list.length > 1) {
+          return { standalone: true, remarks: note, cheques: list };
+        }
+      }
+    } catch {
+      // Fall back to raw text if malformed
+    }
+  }
+  return { standalone: true, remarks: body };
+}
+
 export async function saveLedgerPayment(
   uid: string,
   entry: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
@@ -873,15 +944,39 @@ export async function saveLedgerPayment(
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
     ? entry.date
     : new Date().toLocaleDateString('en-CA');
-  const amount = Math.max(0.01, Math.round(N(entry.amount) * 100) / 100);
   const method: LedgerPayMethod =
     entry.method === 'UPI' || entry.method === 'Cheque' ? entry.method : 'Cash';
+  const multiCheques = method === 'Cheque' ? sanitizeCheques(entry.cheques) : undefined;
+  const amount = multiCheques
+    ? Math.max(
+        0.01,
+        Math.round(multiCheques.reduce((s, c) => s + c.amount, 0) * 100) / 100,
+      )
+    : Math.max(0.01, Math.round(N(entry.amount) * 100) / 100);
   const referenceId = truncStr(entry.referenceId ?? '', 120);
-  const userRemarks = truncStr(entry.remarks ?? '', 480);
-  const storedRemarks = userRemarks ? `standalone|${userRemarks}` : 'standalone';
-  const chequeNumber = method === 'Cheque' ? truncStr(entry.chequeNumber ?? '', 60) : '';
-  const chequeBank = method === 'Cheque' ? truncStr(entry.chequeBank ?? '', 120) : '';
-  const rawChequeDate = method === 'Cheque' ? String(entry.chequeDate ?? '') : '';
+  const userRemarks = truncStr(entry.remarks ?? '', multiCheques ? 240 : 480);
+  const storedRemarks = encodeStandaloneRemarks(userRemarks, multiCheques);
+  const chequeNumber =
+    method === 'Cheque'
+      ? multiCheques
+        ? truncStr(`${multiCheques.length} cheques`, 60)
+        : truncStr(entry.chequeNumber ?? '', 60)
+      : '';
+  const chequeBank =
+    method === 'Cheque'
+      ? multiCheques
+        ? truncStr(
+            Array.from(new Set(multiCheques.map((c) => c.chequeBank).filter(Boolean))).join(', '),
+            120,
+          )
+        : truncStr(entry.chequeBank ?? '', 120)
+      : '';
+  const rawChequeDate =
+    method === 'Cheque'
+      ? multiCheques
+        ? multiCheques.find((c) => c.chequeDate)?.chequeDate || ''
+        : String(entry.chequeDate ?? '')
+      : '';
   const chequeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawChequeDate) ? rawChequeDate : '';
   const chequeStatus = method === 'Cheque' ? 'cleared' : '';
   const safeBillId = sanitizeId(entry.billId, 's');
@@ -923,12 +1018,113 @@ export async function saveLedgerPayment(
       chequeNumber,
       chequeBank,
       chequeDate,
+      cheques: multiCheques,
       standalone: true,
       createdAt: Timestamp.fromMillis(nowMs),
       createdAtMs: nowMs,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateLedgerPayment(
+  uid: string,
+  entry: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>> {
+  const id = sanitizeId(entry.id, 'lp');
+  const path = firmPath(uid, firmId, 'customerPayments', id);
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
+    ? entry.date
+    : new Date().toLocaleDateString('en-CA');
+  const method: LedgerPayMethod =
+    entry.method === 'UPI' || entry.method === 'Cheque' ? entry.method : 'Cash';
+  const multiCheques = method === 'Cheque' ? sanitizeCheques(entry.cheques) : undefined;
+  const amount = multiCheques
+    ? Math.max(
+        0.01,
+        Math.round(multiCheques.reduce((s, c) => s + c.amount, 0) * 100) / 100,
+      )
+    : Math.max(0.01, Math.round(N(entry.amount) * 100) / 100);
+  const referenceId = truncStr(entry.referenceId ?? '', 120);
+  const userRemarks = truncStr(entry.remarks ?? '', multiCheques ? 240 : 480);
+  const storedRemarks = encodeStandaloneRemarks(userRemarks, multiCheques);
+  const chequeNumber =
+    method === 'Cheque'
+      ? multiCheques
+        ? truncStr(`${multiCheques.length} cheques`, 60)
+        : truncStr(entry.chequeNumber ?? '', 60)
+      : '';
+  const chequeBank =
+    method === 'Cheque'
+      ? multiCheques
+        ? truncStr(
+            Array.from(new Set(multiCheques.map((c) => c.chequeBank).filter(Boolean))).join(', '),
+            120,
+          )
+        : truncStr(entry.chequeBank ?? '', 120)
+      : '';
+  const rawChequeDate =
+    method === 'Cheque'
+      ? multiCheques
+        ? multiCheques.find((c) => c.chequeDate)?.chequeDate || ''
+        : String(entry.chequeDate ?? '')
+      : '';
+  const chequeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawChequeDate) ? rawChequeDate : '';
+  const chequeStatus = method === 'Cheque' ? 'cleared' : '';
+  const safeBillNo = truncStr(entry.billNo, 70);
+  const safeCustName = truncStr(entry.customerName, 150) || 'Customer';
+
+  try {
+    await updateDoc(firmDocRef(uid, firmId, 'customerPayments', id), {
+      billNo: safeBillNo,
+      customerId: '',
+      customerName: safeCustName,
+      amount,
+      method,
+      date: safeDate,
+      recordedDate: safeDate,
+      referenceId,
+      remarks: storedRemarks,
+      chequeNumber,
+      chequeBank,
+      chequeDate,
+      chequeStatus,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      billId: sanitizeId(entry.billId, 's'),
+      billNo: safeBillNo,
+      customerName: safeCustName,
+      amount,
+      date: safeDate,
+      method,
+      referenceId,
+      remarks: userRemarks,
+      chequeNumber,
+      chequeBank,
+      chequeDate,
+      cheques: multiCheques,
+      standalone: true,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLedgerPayment(
+  uid: string,
+  id: string,
+  firmId: string = DEFAULT_FIRM_ID,
+): Promise<void> {
+  const safeId = sanitizeId(id, 'lp');
+  const path = firmPath(uid, firmId, 'customerPayments', safeId);
+  try {
+    await deleteDoc(firmDocRef(uid, firmId, 'customerPayments', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

@@ -31,8 +31,17 @@ export function playThermalPrinterSound(): () => void {
 
   const activeNodes: AudioScheduledSourceNode[] = [];
   const master = ctx.createGain();
-  master.gain.value = 0.65;
-  master.connect(ctx.destination);
+  master.gain.value = 0.98;
+
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.setValueAtTime(-3, ctx.currentTime);
+  limiter.knee.setValueAtTime(6, ctx.currentTime);
+  limiter.ratio.setValueAtTime(12, ctx.currentTime);
+  limiter.attack.setValueAtTime(0.002, ctx.currentTime);
+  limiter.release.setValueAtTime(0.08, ctx.currentTime);
+
+  master.connect(limiter);
+  limiter.connect(ctx.destination);
 
   const playTone = (
     freqStart: number,
@@ -70,11 +79,12 @@ export function playThermalPrinterSound(): () => void {
 
     const base = ctx.currentTime + 0.01;
 
-    // 1. Crisp digital wake chirp (0.00s - 0.11s)
-    playTone(1046.5, 1046.5, base, 0.055, 0.055); // C6
-    playTone(1318.5, 1318.5, base + 0.045, 0.075, 0.065); // E6
+    // 1. Loud crisp digital wake chirp (0.00s - 0.11s)
+    playTone(1046.5, 1046.5, base, 0.06, 0.26); // C6
+    playTone(1318.5, 1318.5, base + 0.045, 0.085, 0.30); // E6
+    playTone(2637.0, 2637.0, base + 0.045, 0.06, 0.10); // crisp octave sparkle
 
-    // 2. Smooth high-register electric digital data/print stream (0.14s - 1.50s)
+    // 2. Smooth loud high-register electric digital data/print stream (0.12s - 1.54s)
     // Pure crystal sine shimmer gliding upward — unmistakably digital & electric, zero rumble
     const shimmer = ctx.createOscillator();
     shimmer.type = 'sine';
@@ -83,8 +93,8 @@ export function playThermalPrinterSound(): () => void {
 
     const shimmerGain = ctx.createGain();
     shimmerGain.gain.setValueAtTime(0.0001, base + 0.12);
-    shimmerGain.gain.linearRampToValueAtTime(0.018, base + 0.28);
-    shimmerGain.gain.setValueAtTime(0.016, base + 1.32);
+    shimmerGain.gain.linearRampToValueAtTime(0.11, base + 0.26);
+    shimmerGain.gain.setValueAtTime(0.095, base + 1.32);
     shimmerGain.gain.exponentialRampToValueAtTime(0.0001, base + 1.54);
 
     shimmer.connect(shimmerGain);
@@ -93,18 +103,36 @@ export function playThermalPrinterSound(): () => void {
     shimmer.stop(base + 1.56);
     activeNodes.push(shimmer);
 
-    // Subtle crystalline digital pulse notes evenly paced along the smooth glide
+    // Subtle upper harmonic shimmer for clear presence on phone speakers
+    const shimmerOver = ctx.createOscillator();
+    shimmerOver.type = 'sine';
+    shimmerOver.frequency.setValueAtTime(2360, base + 0.12);
+    shimmerOver.frequency.exponentialRampToValueAtTime(3920, base + 1.52);
+
+    const shimmerOverGain = ctx.createGain();
+    shimmerOverGain.gain.setValueAtTime(0.0001, base + 0.12);
+    shimmerOverGain.gain.linearRampToValueAtTime(0.04, base + 0.26);
+    shimmerOverGain.gain.setValueAtTime(0.032, base + 1.32);
+    shimmerOverGain.gain.exponentialRampToValueAtTime(0.0001, base + 1.54);
+
+    shimmerOver.connect(shimmerOverGain);
+    shimmerOverGain.connect(master);
+    shimmerOver.start(base + 0.12);
+    shimmerOver.stop(base + 1.56);
+    activeNodes.push(shimmerOver);
+
+    // Bright crystalline digital pulse notes evenly paced along the smooth glide
     const scaleNotes = [1318.5, 1568.0, 1760.0, 1975.5, 2093.0, 1975.5, 2093.0, 2349.3];
     for (let i = 0; i < scaleNotes.length; i++) {
       const t = base + 0.18 + i * 0.165;
-      playTone(scaleNotes[i], scaleNotes[i], t, 0.085, 0.022);
+      playTone(scaleNotes[i], scaleNotes[i], t, 0.095, 0.14);
     }
 
-    // 3. Clean bright digital completion chime (1.55s - 1.90s)
-    playTone(1046.5, 1046.5, base + 1.55, 0.18, 0.055); // C6
-    playTone(1318.5, 1318.5, base + 1.61, 0.20, 0.062); // E6
-    playTone(1568.0, 1568.0, base + 1.67, 0.24, 0.068); // G6
-    playTone(2093.0, 2093.0, base + 1.72, 0.28, 0.048); // C7 sparkle
+    // 3. Loud bright digital completion chime (1.55s - 1.98s)
+    playTone(1046.5, 1046.5, base + 1.55, 0.22, 0.24); // C6
+    playTone(1318.5, 1318.5, base + 1.61, 0.24, 0.28); // E6
+    playTone(1568.0, 1568.0, base + 1.67, 0.28, 0.30); // G6
+    playTone(2093.0, 2093.0, base + 1.72, 0.32, 0.24); // C7 sparkle
   } catch {
     // Ignore audio errors on restricted devices
   }

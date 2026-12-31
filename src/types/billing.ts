@@ -142,6 +142,13 @@ export interface BillRecord {
 
 export type LedgerPayMethod = 'Cash' | 'UPI' | 'Cheque';
 
+export interface ChequeItem {
+  amount: number;
+  chequeNumber?: string;
+  chequeBank?: string;
+  chequeDate?: string;
+}
+
 export interface LedgerPaymentEntry {
   id: string;
   billId: string;
@@ -155,6 +162,7 @@ export interface LedgerPaymentEntry {
   chequeNumber?: string;
   chequeBank?: string;
   chequeDate?: string;
+  cheques?: ChequeItem[];
   standalone?: boolean;
   createdAt?: Timestamp;
   createdAtMs?: number;

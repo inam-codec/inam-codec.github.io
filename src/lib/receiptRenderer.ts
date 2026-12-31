@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { type ChequeItem } from '../types/billing';
 import { canvasToPdfBlob, M } from './format';
 
 export interface ReceiptData {
@@ -16,9 +17,30 @@ export interface ReceiptData {
   currentBalance: number;
   method?: string;
   details?: string;
+  cheques?: ChequeItem[];
+}
+
+function fmtChqDate(iso?: string): string {
+  if (!iso) return '';
+  const p = iso.split('-');
+  return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : iso;
 }
 
 export function buildReceiptQrText(info: ReceiptData): string {
+  const chequeLines =
+    info.cheques && info.cheques.length > 1
+      ? info.cheques.map((c, i) => {
+          const meta = [
+            c.chequeNumber ? `#${c.chequeNumber}` : '',
+            c.chequeBank || '',
+            fmtChqDate(c.chequeDate),
+          ]
+            .filter(Boolean)
+            .join(', ');
+          return `Cheque ${i + 1}: ${M(c.amount)}${meta ? ` (${meta})` : ''}`;
+        })
+      : [];
+
   const lines = [
     `PAYMENT RECEIPT (PAYMENT-IN)`,
     `Receipt No.: ${info.receiptNo}`,
@@ -30,7 +52,14 @@ export function buildReceiptQrText(info: ReceiptData): string {
     `Received: ${M(info.received)}`,
     `Previous Balance: ${M(info.previousBalance)}`,
     `Current Balance: ${M(info.currentBalance)}`,
-    info.method ? `Mode: ${info.method}${info.details ? ` (${info.details})` : ''}` : '',
+    info.method
+      ? `Mode: ${
+          info.cheques && info.cheques.length > 1
+            ? `Multi cheque (${info.cheques.length})`
+            : `${info.method}${info.details ? ` (${info.details})` : ''}`
+        }`
+      : '',
+    ...chequeLines,
   ].filter(Boolean);
   return lines.join('\n');
 }
@@ -98,8 +127,10 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
   const hasSign = Boolean(info.signatureDataUrl && info.signatureDataUrl.startsWith('data:image/'));
   const hasLogo = Boolean(info.businessLogo && info.businessLogo.startsWith('data:image/'));
   const hasMode = Boolean(info.method);
+  const multiCheques = info.cheques && info.cheques.length > 1 ? info.cheques : [];
+  const multiH = multiCheques.length > 0 ? 22 + multiCheques.length * 32 : 0;
   const W = 392;
-  const H = 708 + (hasSign ? 38 : 0) + (hasMode ? 22 : 0);
+  const H = 708 + (hasSign ? 38 : 0) + (hasMode ? 22 : 0) + multiH;
   const SCALE = 3; // Print-grade crisp HD output
   const canvas = document.createElement('canvas');
   canvas.width = W * SCALE;
@@ -276,7 +307,7 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
 
   // Clean modern rounded ledger card
   cy += 18;
-  const boxH = hasMode ? 128 : 102;
+  const boxH = (hasMode ? 128 : 102) + multiH;
   ctx.fillStyle = '#f5f6fa';
   ctx.strokeStyle = line;
   ctx.lineWidth = 1;
@@ -335,8 +366,50 @@ export async function renderPaymentReceiptCanvas(info: ReceiptData): Promise<HTM
     ctx.textAlign = 'left';
     ctx.fillStyle = mut;
     ctx.font = `500 11px ${font}`;
-    const modeText = info.details ? `${info.method} · ${info.details}` : String(info.method);
+    const modeText =
+      multiCheques.length > 0
+        ? `Multi cheque (${multiCheques.length})`
+        : info.details
+          ? `${info.method} · ${info.details}`
+          : String(info.method);
     ctx.fillText(`Mode: ${modeText}`.slice(0, 40), rowX1, ry);
+  }
+
+  if (multiCheques.length > 0) {
+    ry += 14;
+    ctx.strokeStyle = '#dfe2ec';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(rowX1, ry);
+    ctx.lineTo(rowX2, ry);
+    ctx.stroke();
+
+    ry += 14;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = mut;
+    ctx.font = `700 9.5px ${font}`;
+    ctx.fillText('Cheque Breakdown', rowX1, ry);
+
+    for (let i = 0; i < multiCheques.length; i++) {
+      const chq = multiCheques[i];
+      ry += 16;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = ink;
+      ctx.font = `700 11px ${font}`;
+      const title = chq.chequeNumber ? `Chq ${i + 1} · #${chq.chequeNumber}` : `Chq ${i + 1}`;
+      ctx.fillText(title.slice(0, 26), rowX1, ry);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = ok;
+      ctx.font = `700 11.5px ${font}`;
+      ctx.fillText(M(chq.amount), rowX2, ry);
+
+      ry += 13;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = mut;
+      ctx.font = `500 9.5px ${font}`;
+      const meta = [chq.chequeBank || '', fmtChqDate(chq.chequeDate)].filter(Boolean).join(' · ');
+      ctx.fillText((meta || 'Details not entered').slice(0, 44), rowX1, ry);
+    }
   }
 
   cy += boxH + 22;

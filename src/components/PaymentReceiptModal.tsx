@@ -1,4 +1,4 @@
-import { Check, Download, FileText, Printer, Share2, X } from 'lucide-react';
+import { Check, Download, FileText, Pencil, Printer, Share2, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   generateReceiptQrDataUrl,
@@ -13,15 +13,24 @@ import { downloadBlob, M, shareOrDownload } from '../lib/format';
 interface PaymentReceiptModalProps {
   receipt: ReceiptData;
   onClose: () => void;
+  onEditReceipt?: () => void;
+  onDeleteReceipt?: () => Promise<void> | void;
   onToast: (msg: string) => void;
 }
 
 const SERRATED_CLIP =
   'polygon(0% 0%, 100% 0%, 100% calc(100% - 7px), 97.2% 100%, 94.4% calc(100% - 7px), 91.6% 100%, 88.8% calc(100% - 7px), 86.1% 100%, 83.3% calc(100% - 7px), 80.5% 100%, 77.7% calc(100% - 7px), 75% 100%, 72.2% calc(100% - 7px), 69.4% 100%, 66.6% calc(100% - 7px), 63.8% 100%, 61.1% calc(100% - 7px), 58.3% 100%, 55.5% calc(100% - 7px), 52.7% 100%, 50% calc(100% - 7px), 47.2% 100%, 44.4% calc(100% - 7px), 41.6% 100%, 38.8% calc(100% - 7px), 36.1% 100%, 33.3% calc(100% - 7px), 30.5% 100%, 27.7% calc(100% - 7px), 25% 100%, 22.2% calc(100% - 7px), 19.4% 100%, 16.6% calc(100% - 7px), 13.8% 100%, 11.1% calc(100% - 7px), 8.3% 100%, 5.5% calc(100% - 7px), 2.7% 100%, 0% calc(100% - 7px))';
 
-export function PaymentReceiptModal({ receipt, onClose, onToast }: PaymentReceiptModalProps) {
+export function PaymentReceiptModal({
+  receipt,
+  onClose,
+  onEditReceipt,
+  onDeleteReceipt,
+  onToast,
+}: PaymentReceiptModalProps) {
   const [qrUrl, setQrUrl] = useState('');
-  const [busy, setBusy] = useState<'png' | 'pdf' | 'share' | null>(null);
+  const [busy, setBusy] = useState<'png' | 'pdf' | 'share' | 'delete' | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [printRun, setPrintRun] = useState(0);
 
   useEffect(() => {
@@ -85,6 +94,19 @@ export function PaymentReceiptModal({ receipt, onClose, onToast }: PaymentReceip
       onToast('Could not share receipt.');
     } finally {
       setBusy(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!onDeleteReceipt || busy) return;
+    setBusy('delete');
+    try {
+      await onDeleteReceipt();
+    } catch {
+      onToast('Could not delete receipt.');
+    } finally {
+      setBusy(null);
+      setConfirmDelete(false);
     }
   };
 
@@ -226,7 +248,44 @@ export function PaymentReceiptModal({ receipt, onClose, onToast }: PaymentReceip
                   </div>
                   {modeSummary && (
                     <div className="pt-0.5 text-[10.5px] font-medium text-[#646878] truncate">
-                      Mode: {modeSummary}
+                      Mode:{' '}
+                      {receipt.cheques && receipt.cheques.length > 1
+                        ? `Multi cheque (${receipt.cheques.length})`
+                        : modeSummary}
+                    </div>
+                  )}
+                  {receipt.cheques && receipt.cheques.length > 1 && (
+                    <div className="mt-1.5 pt-1.5 border-t border-[#dfe2ec] space-y-1">
+                      <div className="text-[9.5px] font-bold text-[#646878]">
+                        Cheque Breakdown
+                      </div>
+                      {receipt.cheques.map((chq, i) => {
+                        const fmtDate = chq.chequeDate
+                          ? chq.chequeDate.split('-').reverse().join('-')
+                          : '';
+                        const sub = [chq.chequeBank || '', fmtDate].filter(Boolean).join(' · ');
+                        return (
+                          <div
+                            key={`${chq.chequeNumber || 'c'}_${i}`}
+                            className="flex items-start justify-between gap-2 text-[10.5px] leading-tight"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-bold text-[#14151a] truncate">
+                                Chq {i + 1}
+                                {chq.chequeNumber ? ` · #${chq.chequeNumber}` : ''}
+                              </div>
+                              {sub && (
+                                <div className="text-[9.5px] font-medium text-[#646878] truncate">
+                                  {sub}
+                                </div>
+                              )}
+                            </div>
+                            <span className="font-bold text-[#15803d] tabular-nums shrink-0">
+                              {M(chq.amount)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -343,6 +402,62 @@ export function PaymentReceiptModal({ receipt, onClose, onToast }: PaymentReceip
               {busy === 'share' ? 'Sharing…' : 'Share'}
             </button>
           </div>
+
+          {/* Edit & Delete controls (available strictly inside the Receipt section) */}
+          {(onEditReceipt || onDeleteReceipt) && (
+            <div className="w-full mt-2">
+              {confirmDelete ? (
+                <div className="w-full rounded-[14px] bg-[#2a1215]/95 border border-rose-400/40 px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-semibold text-rose-100">
+                    Delete this receipt?
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy === 'delete'}
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-3 py-1.5 rounded-[10px] text-[11px] font-bold bg-white/12 text-white cursor-pointer active:scale-95 transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy === 'delete'}
+                      onClick={() => void handleConfirmDelete()}
+                      className="px-3 py-1.5 rounded-[10px] text-[11px] font-bold bg-rose-500 text-white cursor-pointer active:scale-95 transition disabled:opacity-60"
+                    >
+                      {busy === 'delete' ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="w-full flex gap-2">
+                  {onEditReceipt && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={onEditReceipt}
+                      className="flex-1 py-2 rounded-[14px] text-xs font-bold bg-white/10 text-white border border-white/20 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 transition disabled:opacity-60"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Edit receipt
+                    </button>
+                  )}
+                  {onDeleteReceipt && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => setConfirmDelete(true)}
+                      className="flex-1 py-2 rounded-[14px] text-xs font-bold bg-rose-500/18 text-rose-200 border border-rose-400/35 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 transition disabled:opacity-60"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete receipt
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -40,6 +40,7 @@ import {
   ensureUserAccount,
   loadAllBillingData,
   loadFirms,
+  deleteLedgerPayment,
   restoreBackupToCloud,
   saveBank,
   saveCustomer,
@@ -51,6 +52,7 @@ import {
   saveProfile,
   savePurchase,
   saveSale,
+  updateLedgerPayment,
   saveSettings,
   saveSupplier,
 } from './lib/billingService';
@@ -165,6 +167,7 @@ function BillingApp() {
   const [activeBill, setActiveBill] = useState<BillRecord | null>(null);
   const [activeBillKey, setActiveBillKey] = useState(0);
   const [previewSale, setPreviewSale] = useState<BillRecord | null>(null);
+  const [previewFromLedger, setPreviewFromLedger] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [partyPreset, setPartyPreset] = useState<{ name: string; phone: string }>({
@@ -750,6 +753,7 @@ function BillingApp() {
           label: 'Preview invoice',
           onClick: () => {
             previewSaleRef.current = sale;
+            setPreviewFromLedger(false);
             setPreviewSale(sale);
             goScreen('inv');
           },
@@ -796,6 +800,7 @@ function BillingApp() {
         label: 'Preview invoice',
         onClick: () => {
           previewSaleRef.current = sale;
+          setPreviewFromLedger(false);
           setPreviewSale(sale);
           goScreen('inv');
         },
@@ -1038,6 +1043,7 @@ function BillingApp() {
         setActiveBillKey((k) => k + 1);
       } else {
         previewSaleRef.current = savedBill;
+        setPreviewFromLedger(false);
         setPreviewSale(savedBill);
         goScreen('inv', { replace: true });
       }
@@ -1202,6 +1208,30 @@ function BillingApp() {
     setData((d) => ({
       ...d,
       ledgerPayments: [...d.ledgerPayments, savedEntry],
+    }));
+  };
+
+  const handleUpdateStandalonePayment = async (
+    payment: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
+  ) => {
+    if (!user) return;
+    const updated = await updateLedgerPayment(user.uid, payment, activeFirmId);
+    setData((d) => ({
+      ...d,
+      ledgerPayments: d.ledgerPayments.map((lp) =>
+        lp.id === updated.id
+          ? { ...lp, ...updated }
+          : lp,
+      ),
+    }));
+  };
+
+  const handleDeleteStandalonePayment = async (id: string) => {
+    if (!user) return;
+    await deleteLedgerPayment(user.uid, id, activeFirmId);
+    setData((d) => ({
+      ...d,
+      ledgerPayments: d.ledgerPayments.filter((lp) => lp.id !== id),
     }));
   };
 
@@ -1457,8 +1487,8 @@ function BillingApp() {
           customers={data.customers}
           bank={data.bank}
           onSaveBank={handleSaveBank}
-          onEdit={() => openSaleEditor(previewSale)}
-          onClose={() => goBack('home')}
+          onEdit={previewFromLedger ? undefined : () => openSaleEditor(previewSale)}
+          onClose={() => goBack(previewFromLedger ? 'partyLedger' : 'home')}
           onOpenSheet={(title, actions) => openSheet({ title, actions })}
           onCloseSheet={closeSheet}
           onToast={showToast}
@@ -1536,6 +1566,14 @@ function BillingApp() {
           sales={data.sales}
           ledgerPayments={data.ledgerPayments}
           onSaveStandalonePayment={handleSaveStandalonePayment}
+          onUpdateStandalonePayment={handleUpdateStandalonePayment}
+          onDeleteStandalonePayment={handleDeleteStandalonePayment}
+          onPreviewBill={(bill) => {
+            previewSaleRef.current = bill;
+            setPreviewFromLedger(true);
+            setPreviewSale(bill);
+            goScreen('inv');
+          }}
           onOpenReport={(name) => {
             setStatementParty(name);
             goScreen('statement');

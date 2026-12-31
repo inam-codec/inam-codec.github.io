@@ -7,6 +7,7 @@ import {
   type LedgerPaymentEntry,
 } from '../types/billing';
 import { N, nice, R, rs } from '../lib/format';
+import { buildLatestPartyReceipt, shareMessageWithReceiptPhoto } from '../lib/shareWithReceipt';
 
 interface PaymentsTabViewProps {
   profile: BusinessProfile;
@@ -30,10 +31,7 @@ interface CustomerDueRow {
   lastDate: string;
   lastTs: number;
   billCount: number;
-  avatarTone: number;
 }
-
-const AVATAR_TONES = ['pay-av-0', 'pay-av-1', 'pay-av-2', 'pay-av-3', 'pay-av-4'];
 
 const SORT_CYCLE: ReadonlyArray<{ mode: SortMode; label: string }> = [
   { mode: 'recent', label: 'Recent' },
@@ -72,12 +70,6 @@ function relativeTimeLabel(lastDate: string, lastTs: number): string {
     if (days > 1 && days <= 30) return `${days}d ago`;
   }
   return nice(lastDate);
-}
-
-function nameTone(name: string): number {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
-  return Math.abs(h) % AVATAR_TONES.length;
 }
 
 export function PaymentsTabView({
@@ -148,7 +140,6 @@ export function PaymentsTabView({
         lastDate: latest?.date || '',
         lastTs,
         billCount: sorted.length,
-        avatarTone: nameTone(entry.name),
       });
     }
     return result;
@@ -186,98 +177,137 @@ export function PaymentsTabView({
 
   const handleRemind = async (row: CustomerDueRow) => {
     const business = profile.name || 'Our Store';
-    const message = `Hi ${row.name}, a gentle reminder that ${rs(row.due)} is pending with ${business}. Please arrange the payment at your convenience. Thank you!`;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: `Payment reminder — ${row.name}`, text: message });
-        return;
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-    }
-    try {
-      await navigator.clipboard.writeText(message);
-      onToast(`Reminder copied for ${row.name}`);
-    } catch {
-      onToast(`Due for ${row.name}: ${rs(row.due)}`);
-    }
+    const isSettled = row.due <= 0;
+    const message = isSettled
+      ? `Hi ${row.name}, thank you! All your bills with ${business} are fully paid and your balance is cleared. We appreciate your business!`
+      : `Hi ${row.name}, a gentle reminder that ${rs(row.due)} is pending with ${business}. Please arrange the payment at your convenience. Thank you!`;
+    const latestReceipt = buildLatestPartyReceipt({
+      partyName: row.name,
+      partyPhone: row.phone,
+      profile,
+      sales,
+      ledgerPayments,
+    });
+    await shareMessageWithReceiptPhoto({
+      title: isSettled
+        ? `All bills paid — ${row.name}`
+        : `Payment reminder — ${row.name}`,
+      message,
+      receipt: latestReceipt,
+      onToast,
+      copiedToast: isSettled
+        ? `Paid confirmation copied for ${row.name}`
+        : `Reminder copied for ${row.name}`,
+      fallbackToast: isSettled
+        ? `${row.name}: all bills are paid`
+        : `Due for ${row.name}: ${rs(row.due)}`,
+    });
   };
 
   const filterIndex = dueFilter === 'all' ? 0 : dueFilter === 'due' ? 1 : 2;
 
   return (
-    <div className="pay-ui anim-rise space-y-3.5 text-[var(--pay-ink)]">
-      {/* Hero Receivable Bar matching Home's main bar */}
-      <div className="stat-hero rounded-[22px] overflow-hidden">
-        <div className="px-4 pt-4 pb-3.5">
+    <div className="pay-ui anim-rise space-y-4 text-[var(--ink)]">
+      {/* Glossy White Hero Sheet with Luminous Golden/Green Morphic Balance Card */}
+      <div className="ldg-white-card rounded-[26px] p-4 space-y-3.5">
+        <div
+          className={`rounded-[20px] px-4 py-3.5 ${
+            totalDue > 0 ? 'ldg-morph-gold' : 'ldg-morph-green'
+          }`}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-xs font-medium text-[var(--mut)]">Total receivable</div>
-              <div className="pay-mono text-3xl font-bold tracking-tight leading-tight mt-1 text-[var(--ink)] break-words anim-pop">
-                {rs(totalDue)}
+              <div
+                className="text-xs font-semibold opacity-85"
+                style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
+              >
+                {totalDue > 0 ? 'Total receivable' : 'All accounts'}
+              </div>
+              <div
+                className="pay-mono text-[30px] font-bold tracking-tight leading-tight mt-0.5 break-words anim-pop"
+                style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
+              >
+                {totalDue > 0 ? rs(totalDue) : 'Settled'}
               </div>
             </div>
             <div className="text-right shrink-0 pt-0.5">
-              <div className="text-[11px] font-medium text-[var(--mut)]">Accounts</div>
-              <div className="pay-mono text-lg font-bold text-[var(--ink)] leading-tight mt-0.5">
+              <div
+                className="text-[11px] font-semibold opacity-80"
+                style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
+              >
+                Accounts
+              </div>
+              <div
+                className="pay-mono text-lg font-bold leading-tight mt-0.5"
+                style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
+              >
                 {rows.length}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 mt-2.5 text-xs font-semibold">
-            <span className={dueCount > 0 ? 'text-[var(--err)]' : 'text-[var(--ok)]'}>
+          <div className="flex items-center gap-2 mt-2.5 pt-2.5 border-t border-[color-mix(in_srgb,var(--ink)_10%,transparent)] text-xs font-bold">
+            <span style={{ color: dueCount > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}>
               {dueCount} pending
             </span>
-            <span aria-hidden="true" className="text-[var(--mut)] opacity-60">
+            <span aria-hidden="true" className="text-[var(--ink)] opacity-35">
               ·
             </span>
-            <span className="text-[var(--ok)]">{settledCount} settled</span>
+            <span style={{ color: 'var(--ldg-pay)' }}>{settledCount} settled</span>
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => onOpenStatement()}
-          className="w-full px-4 py-2.5 border-t border-[color-mix(in_srgb,var(--ink)_9%,transparent)] bg-[color-mix(in_srgb,var(--card)_45%,transparent)] flex items-center justify-between text-[13px] font-bold text-[var(--acc)] cursor-pointer active:opacity-75 transition-opacity duration-100"
+          className="ldg-white-pill w-full h-11 px-4 rounded-[14px] flex items-center justify-between text-[13px] font-bold text-[var(--ink)] cursor-pointer active:scale-[0.98] transition-transform duration-100"
         >
           <span className="inline-flex items-center gap-2">
             <FileText className="w-4 h-4" />
             View Reports
           </span>
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="w-4 h-4 text-[var(--mut)]" />
         </button>
       </div>
 
-      {/* Search + Sort row */}
+      {/* Glossy Search + Sort row */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-[var(--pay-mut)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--mut)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search customer or phone"
             aria-label="Search customer dues"
-            className="w-full h-[44px] pl-10 pr-3 rounded-[14px] text-[13.5px] font-medium bg-[var(--pay-card)] text-[var(--pay-ink)] border border-[var(--pay-line)] placeholder:text-[var(--pay-mut)] focus:outline-none focus:border-[var(--pay-accent)] transition-colors duration-150"
+            className="ldg-white-pill w-full h-[46px] pl-10 pr-3 rounded-[16px] text-[13.5px] font-medium text-[var(--ink)] placeholder:text-[var(--mut)] focus:outline-none focus:border-[var(--ldg-bill)] transition-colors duration-150"
           />
         </div>
         <button
           type="button"
           onClick={cycleSort}
           aria-label={`Sort order: ${currentSortLabel}. Tap to change.`}
-          className="h-[44px] px-3.5 rounded-[14px] bg-[var(--pay-card)] border border-[var(--pay-line)] text-xs font-semibold text-[var(--pay-ink)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-95 transition-transform duration-100 whitespace-nowrap"
+          className="ldg-white-pill h-[46px] px-3.5 rounded-[16px] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-95 transition-transform duration-100 whitespace-nowrap"
         >
-          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--pay-accent)]" />
+          <ArrowUpDown
+            className="w-3.5 h-3.5"
+            style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
+          />
           {currentSortLabel}
         </button>
       </div>
 
-      {/* Sliding Segmented Filter Control (All / Pending / Settled) */}
-      <div className="relative grid grid-cols-3 p-1 rounded-[14px] bg-[var(--pay-surface)] border border-[var(--pay-line)]">
+      {/* Glossy Sliding Segmented Filter Control (All / Pending / Settled) */}
+      <div className="ldg-white-pill relative grid grid-cols-3 p-1 rounded-[16px]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-[10px] bg-[var(--pay-card)] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+          className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-[12px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+            dueFilter === 'due'
+              ? 'ldg-morph-gold'
+              : dueFilter === 'settled'
+                ? 'ldg-morph-green'
+                : 'ldg-white-card'
+          }`}
           style={{ transform: `translate3d(${filterIndex * 100}%, 0, 0)` }}
         />
         {(
@@ -293,9 +323,16 @@ export function PaymentsTabView({
               key={val}
               type="button"
               onClick={() => setDueFilter(val)}
-              className={`relative z-10 h-9 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                active ? 'text-[var(--pay-ink)]' : 'text-[var(--pay-mut)]'
-              }`}
+              className="relative z-10 h-9 rounded-[12px] text-xs font-bold cursor-pointer transition-colors duration-150 whitespace-nowrap"
+              style={{
+                color: active
+                  ? val === 'due'
+                    ? 'var(--ldg-bill)'
+                    : val === 'settled'
+                      ? 'var(--ldg-pay)'
+                      : 'var(--ink)'
+                  : 'var(--mut)',
+              }}
             >
               {label}
             </button>
@@ -303,71 +340,75 @@ export function PaymentsTabView({
         })}
       </div>
 
-      {/* Aligned Ledger List */}
-      <div className="pay-card rounded-[20px] overflow-hidden">
-        {/* Clean column header */}
-        {filteredRows.length > 0 && (
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--pay-line)] text-[11px] font-semibold text-[var(--pay-mut)]">
-            <span>Customer</span>
-            <span>Balance due</span>
-          </div>
-        )}
+      {/* Glossy Column Labels */}
+      {filteredRows.length > 0 && (
+        <div className="flex items-center justify-between pl-4 pr-4 -mb-1.5 text-[11px] font-semibold text-[var(--mut)]">
+          <span>Customer</span>
+          <span>Balance due</span>
+        </div>
+      )}
 
-        <div className="divide-y divide-[var(--pay-line)]">
-          {filteredRows.map((row, idx) => {
-            const hasDue = row.due > 0;
-            const delayMs = Math.min(idx * 16, 110);
-            const metaText = [
-              row.lastDate ? relativeTimeLabel(row.lastDate, row.lastTs) : row.phone || 'No bills',
-              row.billCount > 0 ? `${row.billCount} ${row.billCount === 1 ? 'bill' : 'bills'}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ');
+      {/* Individual Glossy Rounded-Rectangle Customer Cards */}
+      <div className="space-y-2.5">
+        {filteredRows.map((row, idx) => {
+          const hasDue = row.due > 0;
+          const delayMs = Math.min(idx * 16, 110);
+          const metaText = [
+            row.lastDate ? relativeTimeLabel(row.lastDate, row.lastTs) : row.phone || 'No bills',
+            row.billCount > 0 ? `${row.billCount} ${row.billCount === 1 ? 'bill' : 'bills'}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
-            return (
-              <div
-                key={row.key}
-                onClick={() => onOpenPartyLedger(row.name)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenPartyLedger(row.name);
-                  }
-                }}
-                style={{ animationDelay: `${delayMs}ms` }}
-                className="list-row-opt anim-rise flex items-center justify-between gap-3 px-4 py-3.5 cursor-pointer active:bg-[var(--pay-surface)] transition-colors duration-100"
-              >
-                {/* Left: Avatar + Name + Meta */}
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+          return (
+            <div
+              key={row.key}
+              onClick={() => onOpenPartyLedger(row.name)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenPartyLedger(row.name);
+                }
+              }}
+              style={{ animationDelay: `${delayMs}ms` }}
+              className={`ldg-white-pill list-row-opt anim-rise rounded-[20px] border overflow-hidden cursor-pointer active:scale-[0.985] transition-transform duration-100 ${
+                hasDue ? 'ldg-row-gold' : 'ldg-row-green'
+              }`}
+            >
+              <div className="grid grid-cols-[1fr_118px] items-stretch min-h-[72px]">
+                {/* Left: Morphic Avatar + Name + Meta */}
+                <div className="pl-3.5 pr-2.5 py-3 flex items-center gap-3 min-w-0">
                   <div
-                    className={`w-10 h-10 rounded-[12px] grid place-items-center text-xs font-bold shrink-0 ${
-                      hasDue
-                        ? AVATAR_TONES[row.avatarTone]
-                        : 'bg-[var(--pay-surface)] text-[var(--pay-mut)]'
+                    className={`w-11 h-11 rounded-[14px] grid place-items-center text-xs font-bold shrink-0 ${
+                      hasDue ? 'ldg-morph-gold' : 'ldg-morph-green'
                     }`}
+                    style={{ color: hasDue ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
                   >
                     {row.initials}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14.5px] font-bold text-[var(--pay-ink)] leading-snug truncate">
+                    <div className="text-[14.5px] font-bold text-[var(--ink)] leading-snug truncate">
                       {row.name}
                     </div>
-                    <div className="text-xs font-medium text-[var(--pay-mut)] mt-0.5 truncate">
+                    <div className="text-[11.5px] font-medium text-[var(--mut)] mt-0.5 truncate">
                       {metaText}
                     </div>
                   </div>
                 </div>
 
-                {/* Right: Perfectly aligned tabular rupee balance + action */}
-                <div className="flex flex-col items-end justify-center shrink-0 text-right">
+                {/* Right: Glossy Golden/Green Morphic Balance Zone + Action */}
+                <div
+                  className={`pl-2.5 pr-3.5 py-2.5 flex flex-col items-end justify-center gap-1 border-l border-[color-mix(in_srgb,var(--line)_55%,transparent)] text-right ${
+                    hasDue ? 'ldg-morph-gold-zone' : 'ldg-morph-green-zone'
+                  }`}
+                >
                   <div
-                    className={`pay-mono text-[14.5px] font-bold leading-snug ${
-                      hasDue ? 'text-[var(--pay-due)]' : 'text-[var(--pay-ok)]'
-                    }`}
+                    className="pay-mono text-[14px] font-bold leading-tight break-words"
+                    style={{ color: hasDue ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
                   >
-                    {rs(row.due)}
+                    {hasDue ? rs(row.due) : 'Settled'}
                   </div>
                   {hasDue ? (
                     <button
@@ -376,30 +417,45 @@ export function PaymentsTabView({
                         e.stopPropagation();
                         void handleRemind(row);
                       }}
-                      className="mt-0.5 inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-[var(--pay-accent)] cursor-pointer active:opacity-65 transition-opacity duration-100"
+                      className="ldg-morph-bill-btn inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-[10px] text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap"
                     >
                       Remind
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
+                  ) : row.billCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleRemind(row);
+                      }}
+                      className="ldg-morph-receipt-btn inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-[10px] text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap"
+                    >
+                      Paid note
+                      <ChevronRight className="w-3 h-3" />
                     </button>
                   ) : (
-                    <span className="mt-0.5 text-[11px] font-medium text-[var(--pay-mut)]">
-                      Settled
+                    <span
+                      className="text-[10.5px] font-bold opacity-80"
+                      style={{ color: 'var(--ldg-pay)' }}
+                    >
+                      All clear
                     </span>
                   )}
                 </div>
               </div>
-            );
-          })}
-        </div>
-
-        {filteredRows.length === 0 && (
-          <div className="py-12 px-4 text-center text-[13.5px] font-medium text-[var(--pay-mut)]">
-            {rows.length === 0
-              ? 'No customers yet. Add a sale or party to see dues here.'
-              : 'No matching customers found.'}
-          </div>
-        )}
+            </div>
+          );
+        })}
       </div>
+
+      {filteredRows.length === 0 && (
+        <div className="ldg-white-pill rounded-[20px] py-10 px-5 text-center text-[13.5px] font-medium text-[var(--mut)]">
+          {rows.length === 0
+            ? 'No customers yet. Add a sale or party to see dues here.'
+            : 'No matching customers found.'}
+        </div>
+      )}
     </div>
   );
 }

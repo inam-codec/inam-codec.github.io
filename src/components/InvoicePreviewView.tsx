@@ -17,7 +17,7 @@ interface InvoicePreviewViewProps {
   customers: Customer[];
   bank: BankDetails;
   onSaveBank: (b: BankDetails) => Promise<void>;
-  onEdit: () => void;
+  onEdit?: () => void;
   onClose: () => void;
   onOpenSheet: (title: string, actions: SheetAction[]) => void;
   onCloseSheet: () => void;
@@ -221,13 +221,15 @@ export function InvoicePreviewView({
 
       <div className="no-print fixed left-0 right-0 bottom-0 glass-surface rounded-t-[26px] p-3 z-20">
         <div className="max-w-[480px] mx-auto flex gap-2">
-          <button
-            type="button"
-            onClick={onEdit}
-            className="flex-1 py-3 rounded-full font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer"
-          >
-            Edit
-          </button>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="flex-1 py-3 rounded-full font-semibold border border-[var(--line)] bg-[var(--card)] cursor-pointer"
+            >
+              Edit
+            </button>
+          )}
           <button
             type="button"
             onClick={openDownloadSheet}

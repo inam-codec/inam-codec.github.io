@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Banknote,
+  Eye,
   FileText,
   Landmark,
   MessageCircle,
@@ -9,18 +10,26 @@ import {
   Plus,
   ReceiptText,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   type BillRecord,
   type BusinessProfile,
+  type ChequeItem,
   type Customer,
   type LedgerPayMethod,
   type LedgerPaymentEntry,
 } from '../types/billing';
 import { M, N, R, rs, todayIso } from '../lib/format';
 import { type ReceiptData } from '../lib/receiptRenderer';
+import {
+  formatReceiptDate,
+  formatTimeFromMs,
+  paymentDetailsText,
+  shareMessageWithReceiptPhoto,
+} from '../lib/shareWithReceipt';
 import { PaymentReceiptModal } from './PaymentReceiptModal';
 
 interface PartyLedgerViewProps {
@@ -32,9 +41,32 @@ interface PartyLedgerViewProps {
   onSaveStandalonePayment: (
     payment: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
   ) => Promise<void>;
+  onUpdateStandalonePayment: (
+    payment: Omit<LedgerPaymentEntry, 'createdAt' | 'createdAtMs'>,
+  ) => Promise<void>;
+  onDeleteStandalonePayment: (id: string) => Promise<void>;
+  onPreviewBill: (bill: BillRecord) => void;
   onOpenReport: (partyName: string) => void;
   onBack: () => void;
   onToast: (msg: string) => void;
+}
+
+interface ChequeDraft {
+  key: string;
+  amount: string;
+  number: string;
+  bank: string;
+  date: string;
+}
+
+function makeChequeDraft(defaultDate: string): ChequeDraft {
+  return {
+    key: `chq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    amount: '',
+    number: '',
+    bank: '',
+    date: defaultDate,
+  };
 }
 
 interface LedgerEntry {
@@ -49,7 +81,9 @@ interface LedgerEntry {
   receiptNo?: string;
   method?: LedgerPayMethod;
   details?: string;
+  cheques?: ChequeItem[];
   bill?: BillRecord;
+  paymentEntry?: LedgerPaymentEntry;
   billLabel: string;
   subtitle: string;
 }
@@ -80,24 +114,6 @@ function formatLedgerDate(isoDate: string): string {
   return `${dd} ${SHORT_MONTHS[mm]} ${yy}`;
 }
 
-function formatReceiptDate(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}-${parts[1]}-${parts[0]}`;
-}
-
-function formatTimeFromMs(ms: number): string {
-  if (!ms || ms <= 0) return '';
-  try {
-    return new Date(ms)
-      .toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
-      .toUpperCase();
-  } catch {
-    return '';
-  }
-}
-
 function getBillMs(bill: BillRecord): number {
   const ts = bill.createdAt;
   if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
@@ -107,18 +123,6 @@ function getBillMs(bill: BillRecord): number {
 function getPaymentMs(p: LedgerPaymentEntry): number {
   if (p.createdAt && typeof p.createdAt.toMillis === 'function') return p.createdAt.toMillis();
   return p.createdAtMs || 0;
-}
-
-function paymentDetailsText(p: LedgerPaymentEntry): string {
-  const parts: string[] = [];
-  if (p.method === 'UPI' && p.referenceId) parts.push(`Ref: ${p.referenceId}`);
-  if (p.method === 'Cheque') {
-    if (p.chequeNumber) parts.push(`Chq #${p.chequeNumber}`);
-    if (p.chequeBank) parts.push(p.chequeBank);
-    if (p.chequeDate) parts.push(formatReceiptDate(p.chequeDate));
-  }
-  if (p.remarks) parts.push(p.remarks);
-  return parts.join(' · ');
 }
 
 function partyInitials(name: string): string {
@@ -138,21 +142,33 @@ export function PartyLedgerView({
   sales,
   ledgerPayments,
   onSaveStandalonePayment,
+  onUpdateStandalonePayment,
+  onDeleteStandalonePayment,
+  onPreviewBill,
   onOpenReport,
   onBack,
   onToast,
 }: PartyLedgerViewProps) {
   const [payOpen, setPayOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<LedgerPaymentEntry | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(todayIso());
   const [payMethod, setPayMethod] = useState<LedgerPayMethod>('Cash');
   const [payRef, setPayRef] = useState('');
+  const [chequeMode, setChequeMode] = useState<'one' | 'multi'>('one');
   const [chequeNo, setChequeNo] = useState('');
   const [chequeBank, setChequeBank] = useState('');
   const [chequeDate, setChequeDate] = useState('');
+  const [multiCheques, setMultiCheques] = useState<ChequeDraft[]>(() => [
+    makeChequeDraft(todayIso()),
+    makeChequeDraft(todayIso()),
+  ]);
   const [payNote, setPayNote] = useState('');
   const [savingPay, setSavingPay] = useState(false);
-  const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
+  const [activeReceipt, setActiveReceipt] = useState<{
+    data: ReceiptData;
+    paymentEntry?: LedgerPaymentEntry;
+  } | null>(null);
 
   const partyKey = partyName.trim().toLowerCase();
 
@@ -212,7 +228,9 @@ export function PartyLedgerView({
       amount: number;
       method?: LedgerPayMethod;
       details?: string;
+      cheques?: ChequeItem[];
       bill?: BillRecord;
+      paymentEntry?: LedgerPaymentEntry;
       billLabel: string;
       subtitle: string;
     }
@@ -291,9 +309,13 @@ export function PartyLedgerView({
           amount: R(lp.amount),
           method: lp.method || 'Cash',
           details: det,
+          cheques: lp.cheques,
           bill,
           billLabel: billNoText,
-          subtitle: `${lp.method || 'Cash'}${det ? ` · ${det}` : ''}`,
+          subtitle:
+            lp.cheques && lp.cheques.length > 1
+              ? det
+              : `${lp.method || 'Cash'}${det ? ` · ${det}` : ''}`,
         });
       });
     }
@@ -312,8 +334,13 @@ export function PartyLedgerView({
         amount: R(lp.amount),
         method: lp.method || 'Cash',
         details: det,
+        cheques: lp.cheques,
+        paymentEntry: lp,
         billLabel: 'Payment-In',
-        subtitle: `${lp.method || 'Cash'}${det ? ` · ${det}` : ''}`,
+        subtitle:
+          lp.cheques && lp.cheques.length > 1
+            ? det
+            : `${lp.method || 'Cash'}${det ? ` · ${det}` : ''}`,
       });
     });
 
@@ -375,7 +402,9 @@ export function PartyLedgerView({
         receiptNo: String(receiptSeq),
         method: ev.method,
         details: ev.details,
+        cheques: ev.cheques && ev.cheques.length > 1 ? ev.cheques : undefined,
         bill: ev.bill,
+        paymentEntry: ev.paymentEntry,
         billLabel: ev.billLabel,
         subtitle: ev.subtitle,
       };
@@ -408,41 +437,57 @@ export function PartyLedgerView({
     return groups;
   }, [entries]);
 
-  const reminderText = `Hi ${partyName}, a gentle reminder that ${rs(totalDue)} is pending with ${profile.name || 'Our Store'}. Please arrange the payment at your convenience. Thank you!`;
+  const isSettled = totalDue <= 0;
+  const businessLabel = profile.name || 'Our Store';
+  const shareMessageText = isSettled
+    ? `Hi ${partyName}, thank you! All your bills with ${businessLabel} are fully paid and your balance is cleared. We appreciate your business!`
+    : `Hi ${partyName}, a gentle reminder that ${rs(totalDue)} is pending with ${businessLabel}. Please arrange the payment at your convenience. Thank you!`;
+
+  const latestReceipt = useMemo<ReceiptData | null>(() => {
+    const latestPay = entries.find((e) => e.kind === 'payment');
+    if (!latestPay) return null;
+    return {
+      receiptNo: latestPay.receiptNo || '1',
+      businessName: profile.name || 'Xotific Billing',
+      businessPhone: profile.phone || '',
+      businessLogo: profile.logo || '',
+      signatureDataUrl: profile.sign || '',
+      customerName: partyName,
+      customerPhone: phone,
+      dateLabel: formatReceiptDate(latestPay.date),
+      timeLabel: latestPay.timeLabel,
+      received: latestPay.amount,
+      previousBalance: latestPay.prevBal,
+      currentBalance: latestPay.runningBal,
+      method: latestPay.method,
+      details: latestPay.details,
+      cheques: latestPay.cheques && latestPay.cheques.length > 1 ? latestPay.cheques : undefined,
+    };
+  }, [entries, profile, partyName, phone]);
 
   const handleReminder = async () => {
-    if (totalDue <= 0) {
-      onToast(`${partyName} has no pending dues.`);
-      return;
-    }
-    try {
-      if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: `Payment reminder — ${partyName}`, text: reminderText });
-        return;
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-    }
-    try {
-      await navigator.clipboard.writeText(reminderText);
-      onToast(`Reminder copied for ${partyName}`);
-    } catch {
-      onToast(`Due for ${partyName}: ${rs(totalDue)}`);
-    }
+    await shareMessageWithReceiptPhoto({
+      title: isSettled ? `All bills paid — ${partyName}` : `Payment reminder — ${partyName}`,
+      message: shareMessageText,
+      receipt: latestReceipt,
+      onToast,
+      copiedToast: isSettled
+        ? `Paid confirmation copied for ${partyName}`
+        : `Reminder copied for ${partyName}`,
+      fallbackToast: isSettled
+        ? `${partyName}: all bills are paid`
+        : `Due for ${partyName}: ${rs(totalDue)}`,
+    });
   };
 
   const handleSms = async () => {
-    if (totalDue <= 0) {
-      onToast(`${partyName} has no pending dues.`);
-      return;
-    }
     const cleanPhone = phone.replace(/[^\d+]/g, '');
     if (cleanPhone) {
-      window.location.href = `sms:${cleanPhone}?body=${encodeURIComponent(reminderText)}`;
+      window.location.href = `sms:${cleanPhone}?body=${encodeURIComponent(shareMessageText)}`;
       return;
     }
     try {
-      await navigator.clipboard.writeText(reminderText);
+      await navigator.clipboard.writeText(shareMessageText);
       onToast('No phone saved — SMS text copied');
     } catch {
       onToast('Add a phone number for this customer to send SMS.');
@@ -454,56 +499,202 @@ export function PartyLedgerView({
       onToast(`${partyName} has no pending balance.`);
       return;
     }
+    const today = todayIso();
+    setEditingPayment(null);
     setPayAmount('');
-    setPayDate(todayIso());
+    setPayDate(today);
     setPayMethod('Cash');
     setPayRef('');
+    setChequeMode('one');
     setChequeNo('');
     setChequeBank('');
     setChequeDate('');
+    setMultiCheques([makeChequeDraft(today), makeChequeDraft(today)]);
     setPayNote('');
     setPayOpen(true);
   };
 
+  const openEditReceiptSheet = (lp: LedgerPaymentEntry) => {
+    const today = todayIso();
+    setActiveReceipt(null);
+    setEditingPayment(lp);
+    setPayAmount(String(lp.amount));
+    setPayDate(lp.date || today);
+    setPayMethod(lp.method === 'UPI' || lp.method === 'Cheque' ? lp.method : 'Cash');
+    setPayRef(lp.referenceId || '');
+    if (lp.method === 'Cheque' && lp.cheques && lp.cheques.length > 1) {
+      setChequeMode('multi');
+      setMultiCheques(
+        lp.cheques.map((c, idx) => ({
+          key: `chq_edit_${idx}_${Date.now()}`,
+          amount: String(c.amount),
+          number: c.chequeNumber || '',
+          bank: c.chequeBank || '',
+          date: c.chequeDate || lp.date || today,
+        })),
+      );
+      setChequeNo('');
+      setChequeBank('');
+      setChequeDate('');
+    } else {
+      setChequeMode('one');
+      setMultiCheques([makeChequeDraft(lp.date || today), makeChequeDraft(lp.date || today)]);
+      setChequeNo(lp.chequeNumber || '');
+      setChequeBank(lp.chequeBank || '');
+      setChequeDate(lp.chequeDate || '');
+    }
+    setPayNote(lp.remarks || '');
+    setPayOpen(true);
+  };
+
+  const handleDeleteReceipt = async (lp: LedgerPaymentEntry) => {
+    await onDeleteStandalonePayment(lp.id);
+    setActiveReceipt(null);
+    onToast('Receipt deleted');
+  };
+
+  const isMultiCheque = payMethod === 'Cheque' && chequeMode === 'multi';
+  const maxAllowedAmount = editingPayment ? R(totalDue + editingPayment.amount) : totalDue;
+
+  const multiChequeTotal = R(
+    multiCheques.reduce((sum, chq) => sum + Math.max(0, N(chq.amount)), 0),
+  );
+  const enteredNum = isMultiCheque ? multiChequeTotal : R(N(payAmount));
+  const previewNewBal = R(Math.max(0, maxAllowedAmount - (enteredNum > 0 ? enteredNum : 0)));
+
   const handleSavePay = async () => {
     if (savingPay) return;
+    const refBillId = custSales[custSales.length - 1]?.id || 'ledger_payment';
+
+    if (isMultiCheque) {
+      const validCheques = multiCheques
+        .map((c) => ({ ...c, amt: R(N(c.amount)) }))
+        .filter((c) => c.amt > 0);
+      if (validCheques.length === 0) {
+        onToast('Enter an amount for at least one cheque.');
+        return;
+      }
+      const sum = R(validCheques.reduce((acc, c) => acc + c.amt, 0));
+      if (sum > maxAllowedAmount) {
+        onToast(`Total cheques (${rs(sum)}) cannot exceed pending balance (${rs(maxAllowedAmount)}).`);
+        return;
+      }
+      const chequeItems: ChequeItem[] = validCheques.map((c) => ({
+        amount: c.amt,
+        chequeNumber: c.number.trim(),
+        chequeBank: c.bank.trim(),
+        chequeDate: c.date || '',
+      }));
+      const firstDate = validCheques.find((c) => c.date)?.date || payDate || todayIso();
+      setSavingPay(true);
+      try {
+        if (editingPayment) {
+          await onUpdateStandalonePayment({
+            id: editingPayment.id,
+            billId: editingPayment.billId || refBillId,
+            billNo: editingPayment.billNo || 'Payment-In',
+            customerName: partyName,
+            amount: sum,
+            date: firstDate,
+            method: 'Cheque',
+            referenceId: '',
+            remarks: payNote.trim(),
+            chequeNumber: chequeItems.length === 1 ? chequeItems[0].chequeNumber || '' : '',
+            chequeBank: chequeItems.length === 1 ? chequeItems[0].chequeBank || '' : '',
+            chequeDate: chequeItems.length === 1 ? chequeItems[0].chequeDate || '' : '',
+            cheques: chequeItems.length > 1 ? chequeItems : undefined,
+            standalone: true,
+          });
+          setPayOpen(false);
+          setEditingPayment(null);
+          setPayAmount('');
+          onToast('Receipt updated');
+        } else {
+          await onSaveStandalonePayment({
+            id: `lp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            billId: refBillId,
+            billNo: 'Payment-In',
+            customerName: partyName,
+            amount: sum,
+            date: firstDate,
+            method: 'Cheque',
+            referenceId: '',
+            remarks: payNote.trim(),
+            chequeNumber: chequeItems.length === 1 ? chequeItems[0].chequeNumber || '' : '',
+            chequeBank: chequeItems.length === 1 ? chequeItems[0].chequeBank || '' : '',
+            chequeDate: chequeItems.length === 1 ? chequeItems[0].chequeDate || '' : '',
+            cheques: chequeItems.length > 1 ? chequeItems : undefined,
+            standalone: true,
+          });
+          setPayOpen(false);
+          setPayAmount('');
+          onToast(
+            chequeItems.length > 1
+              ? `Recorded multi cheque (${chequeItems.length}) · ${rs(sum)}`
+              : `Recorded ${rs(sum)} cheque`,
+          );
+        }
+      } finally {
+        setSavingPay(false);
+      }
+      return;
+    }
+
     const amt = R(N(payAmount));
     if (amt <= 0) {
       onToast('Enter a payment amount.');
       return;
     }
-    if (amt > totalDue) {
-      onToast(`Amount cannot exceed pending balance (${rs(totalDue)}).`);
+    if (amt > maxAllowedAmount) {
+      onToast(`Amount cannot exceed pending balance (${rs(maxAllowedAmount)}).`);
       return;
     }
     setSavingPay(true);
     try {
-      const refBillId = custSales[custSales.length - 1]?.id || 'ledger_payment';
-      await onSaveStandalonePayment({
-        id: `lp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        billId: refBillId,
-        billNo: 'Payment-In',
-        customerName: partyName,
-        amount: amt,
-        date: payDate || todayIso(),
-        method: payMethod,
-        referenceId: payMethod === 'UPI' ? payRef.trim() : '',
-        remarks: payNote.trim(),
-        chequeNumber: payMethod === 'Cheque' ? chequeNo.trim() : '',
-        chequeBank: payMethod === 'Cheque' ? chequeBank.trim() : '',
-        chequeDate: payMethod === 'Cheque' ? chequeDate : '',
-        standalone: true,
-      });
-      setPayOpen(false);
-      setPayAmount('');
-      onToast(`Recorded ${rs(amt)} payment (${payMethod})`);
+      if (editingPayment) {
+        await onUpdateStandalonePayment({
+          id: editingPayment.id,
+          billId: editingPayment.billId || refBillId,
+          billNo: editingPayment.billNo || 'Payment-In',
+          customerName: partyName,
+          amount: amt,
+          date: payDate || todayIso(),
+          method: payMethod,
+          referenceId: payMethod === 'UPI' ? payRef.trim() : '',
+          remarks: payNote.trim(),
+          chequeNumber: payMethod === 'Cheque' ? chequeNo.trim() : '',
+          chequeBank: payMethod === 'Cheque' ? chequeBank.trim() : '',
+          chequeDate: payMethod === 'Cheque' ? chequeDate : '',
+          standalone: true,
+        });
+        setPayOpen(false);
+        setEditingPayment(null);
+        setPayAmount('');
+        onToast('Receipt updated');
+      } else {
+        await onSaveStandalonePayment({
+          id: `lp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          billId: refBillId,
+          billNo: 'Payment-In',
+          customerName: partyName,
+          amount: amt,
+          date: payDate || todayIso(),
+          method: payMethod,
+          referenceId: payMethod === 'UPI' ? payRef.trim() : '',
+          remarks: payNote.trim(),
+          chequeNumber: payMethod === 'Cheque' ? chequeNo.trim() : '',
+          chequeBank: payMethod === 'Cheque' ? chequeBank.trim() : '',
+          chequeDate: payMethod === 'Cheque' ? chequeDate : '',
+          standalone: true,
+        });
+        setPayOpen(false);
+        setPayAmount('');
+        onToast(`Recorded ${rs(amt)} payment (${payMethod})`);
+      }
     } finally {
       setSavingPay(false);
     }
   };
-
-  const enteredNum = R(N(payAmount));
-  const previewNewBal = R(Math.max(0, totalDue - (enteredNum > 0 ? enteredNum : 0)));
 
   return (
     <>
@@ -591,7 +782,7 @@ export function PartyLedgerView({
               style={{ color: totalDue > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
             >
               <MessageCircle className="w-3.5 h-3.5" />
-              Reminder
+              {totalDue > 0 ? 'Reminder' : 'Paid note'}
             </button>
             <button
               type="button"
@@ -657,19 +848,34 @@ export function PartyLedgerView({
                         </div>
                       </div>
 
-                      {/* Middle: Bill amount (Golden glassmorphism) */}
+                      {/* Middle: Bill amount (Golden glassmorphism) + Bill Preview button */}
                       <div
-                        className={`px-2 py-2.5 flex items-center justify-end border-l border-[color-mix(in_srgb,var(--line)_55%,transparent)] ${
+                        className={`px-2 py-2.5 flex flex-col items-end justify-center gap-1 border-l border-[color-mix(in_srgb,var(--line)_55%,transparent)] ${
                           isBillOrOpening ? 'ldg-morph-gold-zone' : ''
                         }`}
                       >
                         {isBillOrOpening && (
-                          <span
-                            className="pay-mono text-[13px] font-bold leading-tight text-right break-words"
-                            style={{ color: 'var(--ldg-bill)' }}
-                          >
-                            {rs(entry.amount)}
-                          </span>
+                          <>
+                            <span
+                              className="pay-mono text-[13px] font-bold leading-tight text-right break-words"
+                              style={{ color: 'var(--ldg-bill)' }}
+                            >
+                              {rs(entry.amount)}
+                            </span>
+                            {entry.kind === 'bill' && entry.bill && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPreviewBill(entry.bill!);
+                                }}
+                                className="ldg-morph-bill-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[10px] text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap"
+                              >
+                                <Eye className="w-2.5 h-2.5" />
+                                Preview
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
 
@@ -692,20 +898,24 @@ export function PartyLedgerView({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setActiveReceipt({
-                                  receiptNo: entry.receiptNo || '1',
-                                  businessName: profile.name || 'Xotific Billing',
-                                  businessPhone: profile.phone || '',
-                                  businessLogo: profile.logo || '',
-                                  signatureDataUrl: profile.sign || '',
-                                  customerName: partyName,
-                                  customerPhone: phone,
-                                  dateLabel: formatReceiptDate(entry.date),
-                                  timeLabel: entry.timeLabel,
-                                  received: entry.amount,
-                                  previousBalance: entry.prevBal,
-                                  currentBalance: entry.runningBal,
-                                  method: entry.method,
-                                  details: entry.details,
+                                  paymentEntry: entry.paymentEntry,
+                                  data: {
+                                    receiptNo: entry.receiptNo || '1',
+                                    businessName: profile.name || 'Xotific Billing',
+                                    businessPhone: profile.phone || '',
+                                    businessLogo: profile.logo || '',
+                                    signatureDataUrl: profile.sign || '',
+                                    customerName: partyName,
+                                    customerPhone: phone,
+                                    dateLabel: formatReceiptDate(entry.date),
+                                    timeLabel: entry.timeLabel,
+                                    received: entry.amount,
+                                    previousBalance: entry.prevBal,
+                                    currentBalance: entry.runningBal,
+                                    method: entry.method,
+                                    details: entry.details,
+                                    cheques: entry.cheques,
+                                  },
                                 });
                               }}
                               className="ldg-morph-receipt-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[10px] text-[10.5px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap"
@@ -763,21 +973,26 @@ export function PartyLedgerView({
             {/* Clean header */}
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-lg font-bold tracking-tight leading-tight">Record Payment</h3>
+                <h3 className="text-lg font-bold tracking-tight leading-tight">
+                  {editingPayment ? 'Edit Receipt' : 'Record Payment'}
+                </h3>
                 <p className="text-xs text-[var(--mut)] truncate mt-0.5">{partyName}</p>
               </div>
               <button
                 type="button"
                 aria-label="Close"
                 disabled={savingPay}
-                onClick={() => setPayOpen(false)}
+                onClick={() => {
+                  setPayOpen(false);
+                  setEditingPayment(null);
+                }}
                 className="ldg-icon-circle w-10 h-10 rounded-full grid place-items-center text-[var(--ink)] cursor-pointer shrink-0 active:scale-95 transition-transform duration-150"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Hero Amount Input + Quick Fill Chips */}
+            {/* Hero Amount Input / Multi-Cheque Live Total */}
             <div
               className={`rounded-[22px] px-4 pt-4 pb-3.5 ${
                 previewNewBal > 0 ? 'ldg-morph-gold' : 'ldg-morph-green'
@@ -787,55 +1002,66 @@ export function PartyLedgerView({
                 className="text-[11px] font-semibold text-center mb-1 opacity-85"
                 style={{ color: previewNewBal > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
               >
-                Amount received
-              </div>
-              <div className="flex items-center justify-center gap-1.5">
-                <span
-                  className="text-2xl font-bold opacity-80"
-                  style={{ color: previewNewBal > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
-                >
-                  ₹
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  placeholder="0"
-                  aria-label="Amount received"
-                  className="w-44 bg-transparent text-center text-4xl font-extrabold tracking-tight text-[var(--ink)] placeholder:text-[var(--mut)]/45 focus:outline-none tabular-nums"
-                  autoFocus
-                />
+                {isMultiCheque
+                  ? `Total of ${multiCheques.filter((c) => N(c.amount) > 0).length} cheque${multiCheques.filter((c) => N(c.amount) > 0).length === 1 ? '' : 's'}`
+                  : 'Amount received'}
               </div>
 
-              {/* Quick percentage chips */}
-              <div className="flex items-center justify-center gap-2 mt-3">
-                {(
-                  [
-                    ['25%', R(totalDue * 0.25)],
-                    ['50%', R(totalDue * 0.5)],
-                    ['Full due', R(totalDue)],
-                  ] as const
-                ).map(([label, val]) => {
-                  const active = enteredNum > 0 && Math.abs(enteredNum - val) < 0.01;
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => setPayAmount(String(val))}
-                      className={`px-3.5 py-1.5 rounded-[12px] text-[11px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap ${
-                        active ? 'ldg-morph-cta-green' : 'ldg-white-pill text-[var(--ink)]'
-                      }`}
+              {isMultiCheque ? (
+                <div className="pay-mono text-center text-4xl font-extrabold tracking-tight text-[var(--ink)] leading-tight">
+                  {rs(multiChequeTotal)}
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span
+                      className="text-2xl font-bold opacity-80"
+                      style={{ color: previewNewBal > 0 ? 'var(--ldg-bill)' : 'var(--ldg-pay)' }}
                     >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+                      ₹
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={payAmount}
+                      onChange={(e) => setPayAmount(e.target.value)}
+                      placeholder="0"
+                      aria-label="Amount received"
+                      className="w-44 bg-transparent text-center text-4xl font-extrabold tracking-tight text-[var(--ink)] placeholder:text-[var(--mut)]/45 focus:outline-none tabular-nums"
+                      autoFocus
+                    />
+                  </div>
+
+                  {/* Quick percentage chips */}
+                  <div className="flex items-center justify-center gap-2 mt-3">
+                    {(
+                      [
+                        ['25%', R(maxAllowedAmount * 0.25)],
+                        ['50%', R(maxAllowedAmount * 0.5)],
+                        ['Full due', R(maxAllowedAmount)],
+                      ] as const
+                    ).map(([label, val]) => {
+                      const active = enteredNum > 0 && Math.abs(enteredNum - val) < 0.01;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => setPayAmount(String(val))}
+                          className={`px-3.5 py-1.5 rounded-[12px] text-[11px] font-bold cursor-pointer active:scale-95 transition-transform duration-100 whitespace-nowrap ${
+                            active ? 'ldg-morph-cta-green' : 'ldg-white-pill text-[var(--ink)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
 
               {/* Compact balance flow */}
               <div className="flex items-center justify-center gap-2 mt-3 pt-2.5 border-t border-[color-mix(in_srgb,var(--ink)_12%,transparent)] text-xs tabular-nums">
-                <span className="text-[var(--ink)]/70 font-medium">{M(totalDue)}</span>
+                <span className="text-[var(--ink)]/70 font-medium">{M(maxAllowedAmount)}</span>
                 <ArrowRight className="w-3.5 h-3.5 text-[var(--ink)]/60 shrink-0" />
                 <span
                   className="font-bold"
@@ -904,56 +1130,201 @@ export function PartyLedgerView({
             )}
 
             {payMethod === 'Cheque' && (
-              <div className="anim-pay-field space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="block">
-                    <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
-                      Cheque no. (optional)
-                    </span>
-                    <input
-                      value={chequeNo}
-                      onChange={(e) => setChequeNo(e.target.value)}
-                      placeholder="e.g. 000123"
-                      className="field-input"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
-                      Cheque date (optional)
-                    </span>
-                    <input
-                      type="date"
-                      value={chequeDate}
-                      onChange={(e) => setChequeDate(e.target.value)}
-                      className="field-input"
-                    />
-                  </label>
-                </div>
-                <label className="block">
-                  <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
-                    Bank name (optional)
-                  </span>
-                  <input
-                    value={chequeBank}
-                    onChange={(e) => setChequeBank(e.target.value)}
-                    placeholder="e.g. J&K Bank, SBI"
-                    className="field-input"
+              <div className="anim-pay-field space-y-3">
+                {/* Choose One Cheque vs Multi Cheque first */}
+                <div className="relative grid grid-cols-2 p-1 rounded-[14px] bg-[var(--bg)] border border-[var(--line)]">
+                  <div
+                    aria-hidden="true"
+                    className="ldg-morph-gold pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] rounded-[10px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+                    style={{
+                      transform: `translate3d(${chequeMode === 'multi' ? 100 : 0}%, 0, 0)`,
+                    }}
                   />
-                </label>
+                  {(
+                    [
+                      ['one', 'One cheque'],
+                      ['multi', 'Multi cheque'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setChequeMode(mode)}
+                      className={`relative z-10 py-2 rounded-[10px] text-xs font-bold cursor-pointer transition-colors duration-150 ${
+                        chequeMode === mode ? 'text-[var(--ldg-bill)]' : 'text-[var(--mut)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {!isMultiCheque ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="block">
+                        <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
+                          Cheque no. (optional)
+                        </span>
+                        <input
+                          value={chequeNo}
+                          onChange={(e) => setChequeNo(e.target.value)}
+                          placeholder="e.g. 000123"
+                          className="field-input"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
+                          Cheque date (optional)
+                        </span>
+                        <input
+                          type="date"
+                          value={chequeDate}
+                          onChange={(e) => setChequeDate(e.target.value)}
+                          className="field-input"
+                        />
+                      </label>
+                    </div>
+                    <label className="block">
+                      <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
+                        Bank name (optional)
+                      </span>
+                      <input
+                        value={chequeBank}
+                        onChange={(e) => setChequeBank(e.target.value)}
+                        placeholder="e.g. J&K Bank, SBI"
+                        className="field-input"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {multiCheques.map((chq, idx) => (
+                      <div
+                        key={chq.key}
+                        className="rounded-[18px] p-3 bg-[var(--bg)] border border-[var(--line)] space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[var(--ink)]">
+                            Cheque {idx + 1}
+                          </span>
+                          {multiCheques.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label={`Remove cheque ${idx + 1}`}
+                              onClick={() =>
+                                setMultiCheques((list) => list.filter((x) => x.key !== chq.key))
+                              }
+                              className="w-7 h-7 rounded-[9px] grid place-items-center text-[var(--err)] bg-[var(--card)] border border-[var(--line)] cursor-pointer active:scale-95 transition-transform duration-100"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
+                              Amount (₹)
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={chq.amount}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMultiCheques((list) =>
+                                  list.map((x) => (x.key === chq.key ? { ...x, amount: v } : x)),
+                                );
+                              }}
+                              placeholder="0"
+                              className="field-input tabular-nums"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
+                              Cheque date
+                            </span>
+                            <input
+                              type="date"
+                              value={chq.date}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMultiCheques((list) =>
+                                  list.map((x) => (x.key === chq.key ? { ...x, date: v } : x)),
+                                );
+                              }}
+                              className="field-input"
+                            />
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
+                              Cheque no.
+                            </span>
+                            <input
+                              value={chq.number}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMultiCheques((list) =>
+                                  list.map((x) => (x.key === chq.key ? { ...x, number: v } : x)),
+                                );
+                              }}
+                              placeholder="Optional"
+                              className="field-input"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[11px] font-semibold text-[var(--mut)] mb-1">
+                              Bank name
+                            </span>
+                            <input
+                              value={chq.bank}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setMultiCheques((list) =>
+                                  list.map((x) => (x.key === chq.key ? { ...x, bank: v } : x)),
+                                );
+                              }}
+                              placeholder="Optional"
+                              className="field-input"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMultiCheques((list) => [
+                          ...list,
+                          makeChequeDraft(payDate || todayIso()),
+                        ])
+                      }
+                      className="ldg-white-pill w-full py-2.5 rounded-[14px] text-xs font-bold text-[var(--ink)] inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-transform duration-100"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add another cheque
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
             {/* Date & Optional Note */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="block">
-                <span className="block text-xs font-semibold text-[var(--mut)] mb-1">Date</span>
-                <input
-                  type="date"
-                  value={payDate}
-                  onChange={(e) => setPayDate(e.target.value)}
-                  className="field-input"
-                />
-              </label>
+            <div className={`grid gap-2.5 ${isMultiCheque ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              {!isMultiCheque && (
+                <label className="block">
+                  <span className="block text-xs font-semibold text-[var(--mut)] mb-1">Date</span>
+                  <input
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="field-input"
+                  />
+                </label>
+              )}
               <label className="block">
                 <span className="block text-xs font-semibold text-[var(--mut)] mb-1">
                   Note (optional)
@@ -975,9 +1346,15 @@ export function PartyLedgerView({
             >
               {savingPay
                 ? 'Saving…'
-                : enteredNum > 0
-                  ? `Record ${rs(enteredNum)} · ${payMethod}`
-                  : 'Save payment'}
+                : editingPayment
+                  ? `Update receipt · ${rs(enteredNum)}`
+                  : isMultiCheque
+                    ? multiCheques.filter((c) => N(c.amount) > 0).length > 0
+                      ? `Record ${multiCheques.filter((c) => N(c.amount) > 0).length} cheque${multiCheques.filter((c) => N(c.amount) > 0).length === 1 ? '' : 's'} · ${rs(multiChequeTotal)}`
+                      : 'Enter cheque amounts'
+                    : enteredNum > 0
+                      ? `Record ${rs(enteredNum)} · ${payMethod}`
+                      : 'Save payment'}
             </button>
           </div>
         </div>
@@ -985,8 +1362,18 @@ export function PartyLedgerView({
 
       {activeReceipt && (
         <PaymentReceiptModal
-          receipt={activeReceipt}
+          receipt={activeReceipt.data}
           onClose={() => setActiveReceipt(null)}
+          onEditReceipt={
+            activeReceipt.paymentEntry
+              ? () => openEditReceiptSheet(activeReceipt.paymentEntry!)
+              : undefined
+          }
+          onDeleteReceipt={
+            activeReceipt.paymentEntry
+              ? () => handleDeleteReceipt(activeReceipt.paymentEntry!)
+              : undefined
+          }
           onToast={onToast}
         />
       )}
