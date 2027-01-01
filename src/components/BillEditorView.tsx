@@ -7,6 +7,7 @@ import {
   TAX,
   type BillRecord,
   type Customer,
+  type LedgerPaymentEntry,
   type LineItem,
   type ProductItem,
   type Supplier,
@@ -23,6 +24,7 @@ interface BillEditorViewProps {
   products: ProductItem[];
   sales: BillRecord[];
   purchases: BillRecord[];
+  ledgerPayments?: LedgerPaymentEntry[];
   customPayments: string[];
   onSaveBill: (bill: BillRecord, addMore: boolean) => Promise<void>;
   onAddPaymentType: (name: string) => Promise<void>;
@@ -44,6 +46,7 @@ export function BillEditorView(props: BillEditorViewProps) {
     products,
     sales,
     purchases,
+    ledgerPayments = [],
     customPayments,
     onSaveBill,
     onAddPaymentType,
@@ -95,13 +98,31 @@ export function BillEditorView(props: BillEditorViewProps) {
     [customers, bill.cust, isPurchase],
   );
 
+  const isNewBill = useMemo(
+    () => !isPurchase && !sales.some((s) => s.id === bill.id),
+    [isPurchase, sales, bill.id],
+  );
+
+  // Authoritative current customer balance matching Home, Payments, and Party Ledger:
+  // oldest bill's opening prev + sum of other bills' due - sum of standalone ledger payments.
   const customerPrevBalance = (name: string): string => {
-    const bal = R(
-      sales
-        .filter((s) => s.id !== bill.id && s.cust.toLowerCase() === name.toLowerCase())
-        .reduce((a, s) => a + N(s.due), 0),
+    const key = name.trim().toLowerCase();
+    if (!key) return '';
+    const otherSales = sales
+      .filter((s) => s.id !== bill.id && s.cust.trim().toLowerCase() === key)
+      .sort((a, b) => a.date.localeCompare(b.date) || N(a.no) - N(b.no));
+    const billDueSum =
+      otherSales.length > 0
+        ? R(otherSales.reduce((a, s) => a + N(s.due), N(otherSales[0]?.prev)))
+        : 0;
+    const standalonePaid = R(
+      ledgerPayments
+        .filter((lp) => lp.standalone && lp.customerName.trim().toLowerCase() === key)
+        .reduce((a, lp) => a + N(lp.amount), 0),
     );
-    return bal ? String(bal) : '';
+    const bal = R(Math.max(0, billDueSum - standalonePaid));
+    if (bal <= 0) return '';
+    return Number.isInteger(bal) ? String(bal) : bal.toFixed(2);
   };
 
   const handleSaveItem = (line: LineItem, addMore: boolean) => {
@@ -344,7 +365,17 @@ export function BillEditorView(props: BillEditorViewProps) {
               autoComplete="off"
               onFocus={() => setShowCustSug(true)}
               onChange={(e) => {
-                setBill((b) => ({ ...b, cust: e.target.value }));
+                const nextName = e.target.value;
+                const nextKey = nextName.trim().toLowerCase();
+                const hasHistory =
+                  isNewBill &&
+                  Boolean(nextKey) &&
+                  sales.some((s) => s.id !== bill.id && s.cust.trim().toLowerCase() === nextKey);
+                setBill((b) => ({
+                  ...b,
+                  cust: nextName,
+                  prev: hasHistory ? customerPrevBalance(nextName) : b.prev,
+                }));
                 setShowCustSug(true);
               }}
               className="field-input"

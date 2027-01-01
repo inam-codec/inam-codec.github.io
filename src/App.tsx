@@ -1466,6 +1466,7 @@ function BillingApp() {
           products={data.items}
           sales={data.sales}
           purchases={data.purchases}
+          ledgerPayments={data.ledgerPayments}
           customPayments={data.payments}
           onSaveBill={handleSaveBill}
           onAddPaymentType={handleAddPaymentType}
